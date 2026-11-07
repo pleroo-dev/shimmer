@@ -1,0 +1,25 @@
+[tools]
+bats = "1.14.0"
+shellcheck = "0.11.0"
+shfmt = "3.14.1"
+markdownlint-cli2 = "0.24.0"
+
+[tasks.test]
+description = "Run Bats test suite"
+run = "bats ${PWD}/test"
+
+[tasks.lint]
+description = "Lint shell scripts with ShellCheck"
+run = "shellcheck -s sh shimmer/bin/shimmer"
+
+[tasks.fmt]
+description = "Format shell scripts with shfmt"
+run = "shfmt -ln posix -i 2 -ci -w shimmer/bin/shimmer"
+
+[tasks."lint:fmt"]
+description = "Check shell formatting with shfmt"
+run = "shfmt -ln posix -i 2 -ci -d shimmer/bin/shimmer"
+
+[tasks."lint:md"]
+description = "Lint markdown documentation"
+run = "markdownlint-cli2 README.md 'openspec/**/*.md'"
