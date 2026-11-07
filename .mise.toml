@@ -22,4 +22,9 @@ run = "shfmt -ln posix -i 2 -ci -d shimmer/bin/shimmer"
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
-run = "markdownlint-cli2 README.md 'openspec/**/*.md'"
+run = "markdownlint-cli2 README.md CONTRIBUTING.md '.github/**/*.md' 'openspec/**/*.md'"
+
+[tasks.ci]
+description = "Run full continuous integration verification suite"
+depends = ["lint", "lint:fmt", "lint:md", "test"]
+run = "openspec validate --specs --strict"
