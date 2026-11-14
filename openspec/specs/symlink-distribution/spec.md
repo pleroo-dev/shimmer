@@ -33,10 +33,10 @@ All conditional evaluations in the `shimmer` script SHALL use the standard
 
 ### Requirement: Strict POSIX Option Precedence
 
-Command-line options (`--mode`, `--source-dir`, `--target-dir`, `--state-dir`)
-SHALL precede positional arguments. Any argument not beginning with `--` SHALL
-be interpreted strictly as a category name. Option parsing SHALL terminate upon
-encountering the first non-option argument or `--`.
+Command-line options (`--mode`, `--source-dir`, `--target-dir`, `--state-dir`,
+`--max-hash`) SHALL precede positional arguments. Any argument not beginning
+with `--` SHALL be interpreted strictly as a category name. Option parsing SHALL
+terminate upon encountering the first non-option argument or `--`.
 
 #### Scenario: Options preceding category operands
 
@@ -51,10 +51,16 @@ encountering the first non-option argument or `--`.
 - **THEN** `bin` is parsed as a category and `--mode=remove` is treated as a
   subsequent category rather than a flag
 
+#### Scenario: Max hash option parsing
+
+- **WHEN** `shimmer --max-hash=2097152 bin` is executed
+- **THEN** `--max-hash` is parsed as 2097152 bytes before category processing
+
 ### Requirement: Operation Modes (Apply and Remove)
 
 The script SHALL support `--mode=apply` (default) to create and update symlinks,
-and `--mode=remove` to prune managed symlinks.
+`--mode=remove` to prune managed symlinks, and `--mode=snapshot` to record target
+hashes and compile the session manifest without altering symlinks.
 
 #### Scenario: Default apply mode
 
@@ -73,6 +79,12 @@ and `--mode=remove` to prune managed symlinks.
   exists in target
 - **THEN** the external file or external symlink is left unmodified
 
+#### Scenario: Snapshot mode manifest compilation
+
+- **WHEN** `shimmer --mode=snapshot` is executed
+- **THEN** it scans existing targets and compiles
+  `${STATE_DIR}/shimmer/manifest.tsv` without creating or deleting symlinks
+
 ### Requirement: Process Locking and Concurrency Control
 
 The script SHALL acquire an atomic process lock file in the state directory
@@ -80,13 +92,13 @@ before executing operations and SHALL release the lock on termination.
 
 #### Scenario: Successful lock acquisition
 
-- **WHEN** `shimmer` executes and no other instance is running for `SOURCE_DIR`
+- **WHEN** `shimmer` executes and no other instance is running for `TARGET_DIR`
 - **THEN** it atomically creates `${state_dir}/shimmer-<HASH>.lock` containing
-  its process ID, where `<HASH>` is derived from `cksum` on `SOURCE_DIR`
+  its process ID, where `<HASH>` is derived from `cksum` on `TARGET_DIR`
 
 #### Scenario: Active lock conflict
 
-- **WHEN** another active process holds the lock file for `SOURCE_DIR`
+- **WHEN** another active process holds the lock file for `TARGET_DIR`
 - **THEN** the script outputs an error message to `stderr` and exits with a
   non-zero status
 
@@ -189,7 +201,8 @@ contributing packages beneath `SOURCE_DIR`, and fallback link names.
 
 When `shimmer` is executed from a `bin` directory (matching `*/bin/shimmer`),
 `SOURCE_DIR` SHALL resolve to two directory levels above (`bin/../..`) to target
-the repository root, enabling self-packaging and self-linking.
+the repository root, enabling self-packaging and self-linking of both the
+`shimmer` executable and the `load-manifest.sh` profile loader.
 
 #### Scenario: Invoking shimmer from a bin directory
 
@@ -203,6 +216,12 @@ the repository root, enabling self-packaging and self-linking.
 - **WHEN** `shimmer/bin/shimmer` is present in a repository containing packages
 - **THEN** a relative symlink named `shimmer` is created under
   `${TARGET_DIR}/bin/` pointing to the source `shimmer/bin/shimmer`
+
+#### Scenario: Self-linking shimmer profile loader
+
+- **WHEN** `shimmer/profile.d/load-manifest.sh` is present in the repository
+- **THEN** a relative symlink named `shimmer--load-manifest.sh` is created under
+  `${TARGET_DIR}/profile.d/` pointing to the source loader script
 
 ### Requirement: External Target Collision Coexistence
 
@@ -227,3 +246,16 @@ fallback name, and emit a collision warning to `stderr`.
   `SOURCE_DIR`
 - **THEN** the external symlink is preserved unmodified, the incoming package
   source is linked as `${pkg}--tool`, and a warning is emitted to `stderr`
+
+### Requirement: Command-Line Help and Usage Information
+
+The `shimmer` script SHALL support `--help` and `-h` options, outputting usage
+synopsis, option descriptions, session manifest details, integrity modes, debug
+profiling options, and examples to standard output, and exiting with status 0
+without modifying the target directory.
+
+#### Scenario: Displaying help with --help
+
+- **WHEN** `shimmer --help` or `shimmer -h` is executed
+- **THEN** complete usage documentation is printed to standard output and the
+  process exits with status 0

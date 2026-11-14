@@ -50,17 +50,20 @@ shimmer [OPTIONS] [CATEGORIES...]
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--mode=<apply\|remove>` | `apply` | Action mode (Env: `SHIMMER_MODE`). |
+| `--mode=<mode>` | `apply` | Action mode: apply, remove, snapshot. |
 | `--source-dir=<path>` | Auto | Source repository root. |
 | `--target-dir=<path>` | `${HOME}/.local` | Destination prefix root. |
 | `--state-dir=<path>` | `${HOME}/.local/state` | Directory for lock files. |
+| `--max-hash=<bytes>` | `1048576` | Max size for content hashing (1MB). |
 
 ### Environment Variables
 
-- `SHIMMER_MODE`: Default operation mode (`apply` or `remove`).
-- `SHIMMER_TARGET`: Primary destination prefix override.
+- `SHIMMER_MODE`: Default operation mode (`apply`, `remove`, or `snapshot`).
+- `SHIMMER_TARGET`: Primary destination prefix override (fallbacks:
+  `LOCAL_PREFIX`, `TARGET_DIR`).
 - `SHIMMER_CATEGORIES`: Default categories (fallback `SHIMMER_SUBDIRS`).
 - `SHIMMER_SOURCE_DIR`: Source repository root override.
+- `SHIMMER_MAX_HASH`: Maximum size threshold for content hashing.
 
 ## Process Locking
 
@@ -69,6 +72,59 @@ lock file at `${state_dir}/shimmer-<HASH>.lock` (using POSIX `cksum` on the
 source directory). The lock is automatically released on exit or termination
 signals (`INT`, `TERM`, `HUP`). Stale locks from dead processes are
 automatically reclaimed.
+
+## Session Startup Manifest & Integrity Checks
+
+`shimmer` compiles a standalone session manifest at
+`${SHIMMER_MANIFEST_DIR:-${XDG_STATE_HOME:-~/.local/state}/shimmer}/manifest.tsv`
+upon `apply` or `snapshot`. Instead of dynamic directory loops, source the
+self-hosted loader script in `.bashrc` or `.zshrc`:
+
+```sh
+. "${HOME}/.local/profile.d/shimmer--load-manifest.sh"
+```
+
+### Integrity Modes
+
+Governed by `SHIMMER_INTEGRITY_MODE=[halt|skip|warn|auto-update]` (default `warn`):
+
+- **`halt`**: Aborts session sourcing immediately if any checksum mismatch occurs.
+- **`skip`**: Skips loading modified `profile.d` scripts while loading verified
+  scripts, reporting skips after loading.
+- **`warn`**: Sources scripts and displays an integrity warning banner after
+  loading completes.
+- **`auto-update`**: Automatically updates stored checksums in `manifest.tsv`,
+  loads scripts, and reports updates after loading completes.
+
+### Size-Thresholded Signatures & Large Binary Bypass
+
+`manifest.tsv` records composite signatures (`mtime:size:[checksum]`):
+
+- Files at or below `--max-hash` (`SHIMMER_MAX_HASH`, default `1048576` / 1MB)
+  are verified with full content checksums.
+- Files exceeding `--max-hash` (e.g. large compiled binaries in `bin/`) record
+  `mtime:size:` with the checksum omitted, verifying instantly via $O(1)$
+  filesystem metadata without disk read overhead.
+
+### Anti-Laundering Security Gate
+
+To prevent background scripts or compromised dependencies from laundering
+tampered hashes, `auto-update` is strictly gated to interactive TTY sessions
+(`-t 0 && -t 1`) or explicit CI runs (`SHIMMER_CI=1`). In non-interactive
+contexts (cron, editor subshells, IDEs), `auto-update` safely degrades to `warn`.
+
+### Startup Debug Profiling
+
+Debug instrumentation is controlled via `SHIMMER_DEBUG_MODE`:
+
+- **`time`**: Measures per-script execution duration and outputs a single-line
+  telemetry record: `[<duration>] [<hash>] <relative_path>`.
+- **`stutter`**: Outputs telemetry and interactively pauses between each script:
+  prompts `continue stutter? [Y]` on `stderr`, proceeding on Enter or `Y`/`y`.
+
+*Tip for macOS users:* High-resolution millisecond timing requires GNU date
+(`brew install coreutils`); otherwise, standard integer second resolution is
+used.
 
 ## Usage Examples
 
@@ -82,6 +138,12 @@ Apply only the `bin` category:
 
 ```sh
 ./shimmer/bin/shimmer bin
+```
+
+Recompile the session manifest without modifying symlinks:
+
+```sh
+./shimmer/bin/shimmer --mode=snapshot
 ```
 
 Remove all managed symlinks pointing back to this repository:
@@ -121,4 +183,7 @@ mise run fmt
 
 # Lint documentation and OpenSpec artifacts
 mise run lint:md
+
+# Run full CI verification suite
+mise run ci
 ```

@@ -5,11 +5,15 @@ common_setup() {
   TEST_DIR="$(realpath "${TEST_DIR}")"
   export HOME="${TEST_DIR}/home"
   mkdir -p "${HOME}"
+  export XDG_STATE_HOME="${HOME}/.local/state"
+  export XDG_CONFIG_HOME="${HOME}/.config"
+  export XDG_DATA_HOME="${HOME}/.local/share"
+  unset SHIMMER_MANIFEST_DIR SHIMMER_TARGET SHIMMER_CATEGORIES SHIMMER_SOURCE_DIR SHIMMER_MODE
 
   # Sandbox directory containing shimmer package
   SANDBOX="${TEST_DIR}/sandbox"
-  mkdir -p "${SANDBOX}/shimmer/bin"
-  cp "${BATS_TEST_DIRNAME}/../shimmer/bin/shimmer" "${SANDBOX}/shimmer/bin/shimmer"
+  mkdir -p "${SANDBOX}/shimmer"
+  cp -r "${BATS_TEST_DIRNAME}/../shimmer/"* "${SANDBOX}/shimmer/"
   chmod +x "${SANDBOX}/shimmer/bin/shimmer"
 
   # Create packages

@@ -38,3 +38,24 @@ teardown() {
   [ -f "${TEST_DIR}/target/bin/external-tool" ]
   [ -L "${TEST_DIR}/target/bin/unrelated-link" ]
 }
+
+@test "--mode=remove recompiles manifest to remove pruned links" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  # First apply to create links and manifest
+  run ./shimmer/bin/shimmer
+  [ "$status" -eq 0 ]
+  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
+  run grep -E 'foo--some\.lib' "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
+  [ "$status" -eq 0 ]
+
+  # Remove owned links
+  run ./shimmer/bin/shimmer --mode=remove
+  [ "$status" -eq 0 ]
+
+  # Manifest should no longer contain removed items
+  run grep -E 'foo--some\.lib' "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
+  [ "$status" -ne 0 ]
+}
+

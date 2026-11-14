@@ -10,15 +10,15 @@ run = "bats ${PWD}/test"
 
 [tasks.lint]
 description = "Lint shell scripts with ShellCheck"
-run = "shellcheck -s sh shimmer/bin/shimmer"
+run = "shellcheck -s sh shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
 
 [tasks.fmt]
 description = "Format shell scripts with shfmt"
-run = "shfmt -ln posix -i 2 -ci -w shimmer/bin/shimmer"
+run = "shfmt -ln posix -i 2 -ci -w shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
 
 [tasks."lint:fmt"]
 description = "Check shell formatting with shfmt"
-run = "shfmt -ln posix -i 2 -ci -d shimmer/bin/shimmer"
+run = "shfmt -ln posix -i 2 -ci -d shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
