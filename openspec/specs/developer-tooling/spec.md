@@ -11,13 +11,14 @@ formatting with shfmt.
 ### Requirement: Mise Toolchain Configuration
 
 The project SHALL define a `.mise.toml` or `mise.toml` configuration pinning
-versions for `bats-core`, `shellcheck`, `shfmt`, and `markdownlint-cli2`.
+versions for `bats-core`, `shellcheck`, `shfmt`, `markdownlint-cli2`, `getoptions`,
+and `shdoc`.
 
 #### Scenario: Installing development tools via mise
 
 - **WHEN** a developer executes `mise install` or activates the mise environment
-- **THEN** compatible versions of bats, shellcheck, shfmt, and
-  markdownlint-cli2 are available in the local PATH
+- **THEN** compatible versions of bats, shellcheck, shfmt, markdownlint-cli2,
+  getoptions, and shdoc are available in the local PATH
 
 ### Requirement: ShellCheck Linting
 
@@ -26,7 +27,7 @@ shell scripts targeting POSIX compliance.
 
 #### Scenario: Running shellcheck verification
 
-- **WHEN** shellcheck is executed against `shimmer/bin/shimmer`
+- **WHEN** shellcheck is executed against `bin/shimmer`
 - **THEN** it executes in POSIX mode (`-s sh`) with zero warnings or errors
 
 ### Requirement: Shfmt Code Formatting
@@ -36,15 +37,16 @@ consistent POSIX shell formatting.
 
 #### Scenario: Verifying shell formatting
 
-- **WHEN** shfmt is executed in check mode against `shimmer/bin/shimmer`
+- **WHEN** shfmt is executed in check mode against `bin/shimmer`
 - **THEN** it reports zero formatting discrepancies
 
 ### Requirement: Bats Unit and Integration Testing
 
 The project SHALL maintain an automated test suite organized into modular
-domain-specific Bats files sharing a common helper (`test_helper.bash`),
-covering target directory defaults, package discovery, category selection,
-namespacing, collision fallback, self-hosting, external file coexistence,
+domain-specific Bats files sharing a common helper (`test_helper.bash`) for integration
+tests, alongside corresponding unit tests for modular library scripts (`lib/<name>.sh`
+paired with `test/unit/lib/<name>.bats`), covering target directory defaults, package discovery,
+category selection, namespacing, collision fallback, self-hosting, external file coexistence,
 options parsing, modes, and process locking.
 
 #### Scenario: Running test suite
@@ -56,6 +58,31 @@ options parsing, modes, and process locking.
 
 - **WHEN** a contributor executes `bats` against a single modular `.bats` file
 - **THEN** only that domain's tests execute and report status independently
+
+#### Scenario: Unit test execution for modular libraries
+
+- **WHEN** executing unit tests for library modules
+- **THEN** tests run in isolation with temporary fixtures defined in `setup` and `teardown` routines
+
+### Requirement: API Documentation and Linting with shdoc
+
+The project SHALL maintain structured `shdoc` annotations across public functions and
+libraries, verified or generated via automated tasks.
+
+#### Scenario: Generating API documentation
+
+- **WHEN** documentation generation tasks are executed
+- **THEN** `shdoc` parses function comments and outputs markdown documentation
+
+### Requirement: Option Parser Generation with getoptions
+
+The project SHALL pre-generate CLI option parsers using `getoptions` into standalone
+POSIX shell functions rather than dynamic runtime evaluation.
+
+#### Scenario: Compiling option parser
+
+- **WHEN** option parsing definitions are updated and built
+- **THEN** standalone POSIX parsing functions are embedded into the target executable
 
 ### Requirement: Documentation and Markdown Linting
 
@@ -115,3 +142,14 @@ installing tools via `jdx/mise-action` and executing `mise run ci`.
 
 - **WHEN** a pull request targeting `main` is opened or updated
 - **THEN** GitHub Actions runs the workflow and verifies all checks pass
+
+### Requirement: Modular Executable Bundling Build Task
+
+The project configuration SHALL define a `build` task in `.mise.toml` that compiles
+getoptions option parsers and bundles modular library files from `lib/` into the
+standalone executable `bin/shimmer`.
+
+#### Scenario: Building standalone shimmer executable
+
+- **WHEN** a contributor executes `mise run build`
+- **THEN** option parsers are embedded and library modules are concatenated into a standalone executable at `bin/shimmer` with executable permissions

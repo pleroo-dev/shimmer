@@ -1,0 +1,93 @@
+#!/usr/bin/env bats
+
+load ../test_helper
+
+setup() {
+  common_setup
+  export SHIMMER_BIN="${REPO_ROOT}/bin/shimmer"
+  export TARGET_DIR="${TEST_DIR}/target"
+  export STATE_DIR="${TEST_DIR}/state"
+  export CONFIG_DIR="${TEST_DIR}/config"
+  export XDG_STATE_HOME="${STATE_DIR}"
+  export XDG_CONFIG_HOME="${CONFIG_DIR}"
+  mkdir -p "${TARGET_DIR}/bin" "${TARGET_DIR}/profile.d" "${STATE_DIR}" "${CONFIG_DIR}/shimmer"
+}
+
+teardown() {
+  common_teardown
+}
+
+@test "refactor creates overlay, registers into sources.list, and links into target" {
+  local ext_repo="${TEST_DIR}/iterm-utils"
+  mkdir -p "${ext_repo}"
+  cat <<'EOF' >"${ext_repo}/imgcat"
+#!/usr/bin/env sh
+echo "imgcat"
+EOF
+  chmod +x "${ext_repo}/imgcat"
+
+  cat <<'EOF' >"${ext_repo}/iterm2.sh"
+# iterm shell integration
+export ITERM=1
+EOF
+
+  run "${SHIMMER_BIN}" refactor --as=iterm-utils --bin="${ext_repo}/imgcat" --profile="${ext_repo}/iterm2.sh" --target-dir="${TARGET_DIR}"
+  [ "$status" -eq 0 ]
+
+  # 1. Check overlay directory was created with relative symlinks
+  local overlay_bin="${CONFIG_DIR}/shimmer/refactor/iterm-utils/bin/imgcat"
+  [ -L "${overlay_bin}" ]
+  local rel_target
+  rel_target="$(readlink "${overlay_bin}")"
+  [[ "${rel_target}" =~ ^\.\./ ]]
+  [ -f "${overlay_bin}" ]
+
+  local overlay_profile="${CONFIG_DIR}/shimmer/refactor/iterm-utils/profile.d/iterm2.sh"
+  [ -L "${overlay_profile}" ]
+  [ -f "${overlay_profile}" ]
+
+  # 2. Check sources.list contains the refactor entry with as=iterm-utils
+  local sources_list="${CONFIG_DIR}/shimmer/sources.list"
+  [ -f "${sources_list}" ]
+  run cat "${sources_list}"
+  [[ "${output}" =~ "path=${CONFIG_DIR}/shimmer/refactor/iterm-utils" ]]
+  [[ "${output}" =~ "as=iterm-utils" ]]
+
+  # 3. Check target directory contains namespaced links
+  local target_bin="${TARGET_DIR}/bin/iterm-utils--imgcat"
+  [ -L "${target_bin}" ]
+  [ -f "${target_bin}" ]
+  [ "$("${target_bin}")" = "imgcat" ]
+
+  local target_profile="${TARGET_DIR}/profile.d/iterm-utils--iterm2.sh"
+  [ -L "${target_profile}" ]
+  [ -f "${target_profile}" ]
+}
+
+@test "refactor supports direct directory expansion and inline command renaming" {
+  local ext_repo="${TEST_DIR}/ext-tools"
+  mkdir -p "${ext_repo}/binaries"
+  cat <<'EOF' >"${ext_repo}/binaries/helper1.sh"
+#!/usr/bin/env sh
+echo "h1"
+EOF
+  chmod +x "${ext_repo}/binaries/helper1.sh"
+
+  cat <<'EOF' >"${ext_repo}/deploy-tool.sh"
+#!/usr/bin/env sh
+echo "deploying"
+EOF
+  chmod +x "${ext_repo}/deploy-tool.sh"
+
+  run "${SHIMMER_BIN}" refactor --as=mytools --bin="${ext_repo}/binaries,${ext_repo}/deploy-tool.sh:deploy" --target-dir="${TARGET_DIR}"
+  [ "$status" -eq 0 ]
+
+  # Verify helper1 was expanded
+  [ -L "${CONFIG_DIR}/shimmer/refactor/mytools/bin/helper1.sh" ]
+  [ -L "${TARGET_DIR}/bin/mytools--helper1.sh" ]
+
+  # Verify deploy-tool.sh was renamed to deploy
+  [ -L "${CONFIG_DIR}/shimmer/refactor/mytools/bin/deploy" ]
+  [ -L "${TARGET_DIR}/bin/mytools--deploy" ]
+  [ "$("${TARGET_DIR}/bin/mytools--deploy")" = "deploying" ]
+}

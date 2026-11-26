@@ -1,0 +1,132 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Session Manifest Compilation
+
+`shimmer` SHALL generate a session manifest data file at
+`${SHIMMER_MANIFEST_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/shimmer}/manifest.tsv`
+beginning with a commented column header row `#type\treal_path\tspec_data\tlink_path`,
+recording canonical realpaths and composite signatures (`mtime:size:[checksum]`) for
+all `profile.d` scripts and `bin` executables, omitting checksums when file size exceeds
+`--max-cksum`, and excluding `load-manifest.sh` from the recorded entries.
+
+#### Scenario: Compiling manifest after linking
+- **WHEN** `shimmer --mode=apply` or `shimmer --mode=cksum` completes
+- **THEN** `${STATE_DIR}/shimmer/manifest.tsv` is generated containing canonical target paths and composite signatures
+
+#### Scenario: Bypassing checksum for large files
+- **WHEN** a target file's size exceeds `--max-cksum`
+- **THEN** its recorded signature records `mtime:size:` with the checksum omitted
+
+#### Scenario: Excluding loader script from manifest
+- **WHEN** package category scanning discovers `load-manifest.sh`
+- **THEN** it is excluded from `manifest.tsv` so the loader does not source itself
+
+#### Scenario: Manifest commented header row
+- **WHEN** `manifest.tsv` is generated
+- **THEN** its first line is `#type\treal_path\tspec_data\tlink_path`
+
+### Requirement: Session Startup Integrity Enforcement
+
+Sourcing `load-manifest.sh` SHALL verify recorded signatures in `manifest.tsv`
+against current target files, govern execution according to
+`SHIMMER_INTEGRITY_MODE` (`halt`, `skip`, `warn`, or `auto-update`), and evaluate
+verified `profile.d` scripts ordered by natural version sort (`sort -Vf`) on
+their recorded `link_path`.
+
+#### Scenario: Halt mode on mismatch
+- **WHEN** `SHIMMER_INTEGRITY_MODE=halt` and a target file's signature differs
+- **THEN** sourcing aborts immediately, emitting an error to `stderr` without sourcing the modified file
+
+#### Scenario: Skip mode on mismatch
+- **WHEN** `SHIMMER_INTEGRITY_MODE=skip` and a `profile.d` script has changed
+- **THEN** the modified script is skipped while verified scripts are loaded, and a skip notice is emitted to `stderr` after loading finishes
+
+#### Scenario: Warn mode on mismatch
+- **WHEN** `SHIMMER_INTEGRITY_MODE=warn` and a target file has changed
+- **THEN** the script is loaded and an integrity warning summary is emitted to `stderr` after loading finishes
+
+#### Scenario: Auto-update mode on mismatch
+- **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` in an authorized session
+- **THEN** the new signature is recorded in `manifest.tsv`, the script is loaded, and an update notice is emitted to `stderr` after loading finishes
+
+#### Scenario: Large file metadata-only verification
+- **WHEN** an entry omits the checksum because its size exceeds `--max-cksum`
+- **THEN** verification evaluates `mtime` and `size` without reading or checksumming file contents
+
+#### Scenario: Natural version-sorted profile script execution
+- **WHEN** multiple `profile.d` scripts are verified for sourcing
+- **THEN** scripts are executed sequentially in order of `sort -Vf` on their recorded `link_path`
+
+## ADDED Requirements
+
+### Requirement: Session Initialization Output Stream
+
+`load-manifest.sh` SHALL support emitting shell sourcing statements to standard
+output when executed directly or when `SHIMMER_OUTPUT=eval` is set, outputting
+verified `profile.d` scripts as `. "$real_path"` in natural version-sorted order
+suitable for evaluation via `eval "$( ... )"` or `source <( ... )`.
+
+#### Scenario: Emitting eval stream for verified profile scripts
+- **WHEN** `load-manifest.sh` is executed directly or with `SHIMMER_OUTPUT=eval` and all signatures match
+- **THEN** it outputs `. "$real_path"` commands in natural version-sorted order to standard output and exits 0
+
+#### Scenario: Halting eval stream on integrity failure
+- **WHEN** `SHIMMER_INTEGRITY_MODE=halt` and a signature mismatch occurs in eval mode
+- **THEN** an error message is emitted to `stderr`, a failure return statement is emitted to `stdout`, and the process exits non-zero
+
+#### Scenario: Skipping mismatched scripts in eval stream
+- **WHEN** `SHIMMER_INTEGRITY_MODE=skip` and a signature mismatch occurs in eval mode
+- **THEN** the mismatched script is omitted from the emitted `stdout` stream while verified scripts are emitted in sorted order
+
+### Requirement: Modular Function Architecture and Session Teardown
+
+The `load-manifest.sh` script SHALL be structured as modular single-purpose
+functions called by an internal driver. Sourcing the loader MUST NOT leak
+internal functions or scratch variables into the calling shell environment,
+explicitly cleaning them up via `unset -f` and `unset` upon completion or exit.
+
+#### Scenario: Script function encapsulation and teardown
+- **WHEN** `load-manifest.sh` is sourced in an interactive or subshell session
+- **THEN** internal `_shimmer_*` functions and temporary variables are unset upon completion, leaving no leaked state in the calling environment
+
+### Requirement: Session Startup Profile Hooks
+
+`load-manifest.sh` SHALL evaluate `SHIMMER_PROFILE_POST_COMMAND` and `SHIMMER_PROFILE_PRE_COMMAND` inside isolated subshells for each iterated `profile.d` item. The execution environment MUST expose runtime context variables without modifying active shell state, and emit equivalent subshell wrappers in eval stream mode.
+
+#### Scenario: Sourced mode post-hook subshell execution
+- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` is set and `load-manifest.sh` is sourced
+- **THEN** the command is evaluated within an isolated subshell for each sourced `profile.d` script
+
+#### Scenario: Context variable availability in hook subshell
+- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` is evaluated
+- **THEN** `SHIMMER_HOOK_SCRIPT` contains the link name, `SHIMMER_HOOK_TARGET` contains the script path, `SHIMMER_HOOK_STATUS` contains the script exit code, and `SHIMMER_PRE_PATH` contains the prior `$PATH`
+
+#### Scenario: Semicolon-separated hook command sequence
+- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` contains multiple commands or functions separated by semicolons
+- **THEN** each command is executed sequentially within the hook subshell
+
+#### Scenario: Active shell state isolation
+- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` defines variables, aliases, or functions in its subshell
+- **THEN** the active shell calling `load-manifest.sh` retains no scratch variables or functions from the hook
+
+#### Scenario: Eval stream mode hook emission
+- **WHEN** `load-manifest.sh` is invoked with `SHIMMER_OUTPUT=eval` or `--eval` and `SHIMMER_PROFILE_POST_COMMAND` is set
+- **THEN** the emitted output stream contains subshell evaluation blocks wrapping `SHIMMER_PROFILE_POST_COMMAND` with all hook context variables
+
+### Requirement: Path Delta Observability Utility
+
+The project SHALL provide `lib/debug/path-delta.sh` to analyze changes between `SHIMMER_PRE_PATH` and the current `$PATH` upon profile script execution, outputting compact `~PATH` summaries reporting added entries (`+<dir>`), removed entries (`-<dir>`), and reorderings formatted with post-state pairs (`<first> <-> <second>`).
+
+#### Scenario: Reporting additions and removals
+- **WHEN** a profile script adds or removes directories in `$PATH`
+- **THEN** `lib/debug/path-delta.sh` emits `~PATH` reporting added (`+`) and removed (`-`) directories
+
+#### Scenario: Reporting directory reordering with post-state pairs
+- **WHEN** a profile script reorders existing directories in `$PATH` without adding or removing entries
+- **THEN** `lib/debug/path-delta.sh` emits `~PATH` showing the post-state reordered elements (`<first> <-> <second>`)
+
+#### Scenario: Silent pass on unchanged PATH
+- **WHEN** a profile script does not modify `$PATH`
+- **THEN** `lib/debug/path-delta.sh` produces no output and exits 0

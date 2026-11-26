@@ -6,13 +6,43 @@ modular package subtrees into standard destination prefixes (such as
 
 ## Overview
 
-`shimmer` scans package directories within the repository and manages relative
-symlinks (`ln -s -r`) pointing to files under category directories such as `bin`
-and `profile.d`.
+`shimmer` scans package directories and manages relative symlinks (`ln -s -r`)
+pointing to files under category directories such as `bin` and `profile.d`.
 
-Package directories are discovered by inspecting immediate subdirectories under
-the repository source directory, explicitly excluding hidden directories (`.*`)
-and scratch directories (`_*`).
+Package sources are resolved from `${XDG_CONFIG_HOME:-~/.config}/shimmer/sources.list`
+(or fallback `${XDG_STATE_HOME:-~/.local/state}/shimmer/sources.list`). Multiple
+source repositories can be registered, each with configurable sequence numbers and
+optional namespace prefixes.
+
+## Source Directory Management
+
+Manage persistent source directories with `shimmer dir` subcommands:
+
+```sh
+# Add a persistent package source root
+shimmer dir add /path/to/my-packages
+
+# Add source with sequence ordering and custom link prefix
+shimmer dir add ~/work/tools sequence=10 prefix=work
+
+# Remove a source directory and prune owned links
+shimmer dir rm /path/to/my-packages
+
+# List configured sources and package candidates
+shimmer list
+# Or: shimmer dir list
+```
+
+In `sources.list`, section headers `[sources]` and `[aliases]` are supported:
+
+```ini
+[sources]
+path=~/my-tools sequence=10 prefix=tools
+path=/opt/corp-tools sequence=20 as=corp
+
+[aliases]
+ll = ls -la
+```
 
 ## Linking & Collision Rules
 
@@ -50,25 +80,51 @@ shimmer [OPTIONS] [CATEGORIES...]
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--mode=<mode>` | `apply` | Action mode: apply, remove, snapshot. |
+| `--mode=<mode>` | `apply` | Action mode: apply, remove, cksum, list, refactor, or dir. |
 | `--source-dir=<path>` | Auto | Source repository root. |
 | `--target-dir=<path>` | `${HOME}/.local` | Destination prefix root. |
 | `--state-dir=<path>` | `${HOME}/.local/state` | Directory for lock files. |
-| `--max-hash=<bytes>` | `1048576` | Max size for content hashing (1MB). |
+| `--max-cksum=<bytes>` | `1048576` | Max size for content checksumming (1MB). |
+| `-a, --as=<name>` | Auto | Overlay namespace identity for `refactor` mode. |
+| `-b, --bin=<files>` | None | Binary files or directories to link into overlay `bin/`. |
+| `-p, --profile=<files>` | None | Profile scripts or directories to link into overlay `profile.d/`. |
+
+### Source Refactor Overlays
+
+Shimmer can adapt third-party directories or application bundles (such as `/Applications/iTerm.app/Contents/Resources/utilities`) into Shimmer without mutating upstream directories.
+
+Using `shimmer refactor`, Shimmer creates a shadow package under `${XDG_CONFIG_HOME}/shimmer/refactor/<as>/` populated with pure relative symlinks, registers the overlay in `sources.list`, and reconciles links into `${TARGET_DIR}`:
+
+```sh
+# Refactor an application bundle utility directory
+shimmer refactor --as=iterm-utils --bin=/Applications/iTerm.app/Contents/Resources/utilities
+
+# Refactor individual tools with inline renaming and profile scripts
+shimmer refactor --as=devops \
+  --bin=/opt/scripts/deploy-helper.sh:deploy,/opt/scripts/build.sh \
+  --profile=/opt/scripts/env.sh
+```
+
+Features:
+- **Universal `--as` Identity**: Sets the overlay package name and prefix. If omitted, it is inferred from Git repository root or parent directory name.
+- **Directory Expansion**: Passing a directory directly to `--bin` or `--profile` expands all contained regular files.
+- **Inline Renaming**: Using `FILE:alias` syntax links the command under the custom alias name.
+- **Pure Relative Symlinks**: Links within the overlay use POSIX relative symlinks computed via `link__make_relative` (no non-standard `ln -r`).
+- **Automatic Registration**: The overlay is committed to `sources.list` (`path=... as=<as>`) and reconciled immediately.
 
 ### Environment Variables
 
-- `SHIMMER_MODE`: Default operation mode (`apply`, `remove`, or `snapshot`).
+- `SHIMMER_MODE`: Default operation mode (`apply`, `remove`, `cksum`, or `list`).
 - `SHIMMER_TARGET`: Primary destination prefix override (fallbacks:
   `LOCAL_PREFIX`, `TARGET_DIR`).
 - `SHIMMER_CATEGORIES`: Default categories (fallback `SHIMMER_SUBDIRS`).
 - `SHIMMER_SOURCE_DIR`: Source repository root override.
-- `SHIMMER_MAX_HASH`: Maximum size threshold for content hashing.
+- `SHIMMER_MAX_CKSUM`: Maximum size threshold for content checksumming.
 
 ## Process Locking
 
 To prevent race conditions during concurrent runs, `shimmer` acquires an atomic
-lock file at `${state_dir}/shimmer-<HASH>.lock` (using POSIX `cksum` on the
+lock file at `${state_dir}/shimmer-<CKSUM>.lock` (using POSIX `cksum` on the
 source directory). The lock is automatically released on exit or termination
 signals (`INT`, `TERM`, `HUP`). Stale locks from dead processes are
 automatically reclaimed.
@@ -77,11 +133,40 @@ automatically reclaimed.
 
 `shimmer` compiles a standalone session manifest at
 `${SHIMMER_MANIFEST_DIR:-${XDG_STATE_HOME:-~/.local/state}/shimmer}/manifest.tsv`
-upon `apply` or `snapshot`. Instead of dynamic directory loops, source the
-self-hosted loader script in `.bashrc` or `.zshrc`:
+(with sidecar checksum file `manifest.cksum`) upon `apply` or `cksum`. Instead of
+dynamic directory loops, source the self-hosted loader script in `.bashrc` or `.zshrc`:
 
 ```sh
 . "${HOME}/.local/profile.d/shimmer--load-manifest.sh"
+```
+
+Or evaluate via eval stream mode:
+
+```sh
+eval "$("${HOME}/.local/profile.d/shimmer--load-manifest.sh")"
+```
+
+Verified profile scripts are sourced sequentially sorted by natural version sort
+(`sort -Vf`).
+
+### Profile Hooks and Debugging
+
+`load-manifest.sh` supports execution hooks evaluated in isolated subshells:
+
+- `SHIMMER_PROFILE_PRE_COMMAND`: Evaluated before each profile script.
+- `SHIMMER_PROFILE_POST_COMMAND`: Evaluated after each profile script.
+
+The hook environment provides:
+- `SHIMMER_HOOK_SCRIPT`: The relative link name of the script.
+- `SHIMMER_HOOK_TARGET`: The canonical path to the script.
+- `SHIMMER_HOOK_STATUS`: The exit status of the script (post-hook only).
+- `SHIMMER_PRE_PATH`: The prior value of `$PATH`.
+
+Use `lib/debug/path-delta.sh` within `SHIMMER_PROFILE_POST_COMMAND` to observe `$PATH`
+modifications:
+
+```sh
+export SHIMMER_PROFILE_POST_COMMAND="${HOME}/.local/lib/debug/path-delta.sh"
 ```
 
 ### Integrity Modes
@@ -100,16 +185,16 @@ Governed by `SHIMMER_INTEGRITY_MODE=[halt|skip|warn|auto-update]` (default `warn
 
 `manifest.tsv` records composite signatures (`mtime:size:[checksum]`):
 
-- Files at or below `--max-hash` (`SHIMMER_MAX_HASH`, default `1048576` / 1MB)
+- Files at or below `--max-cksum` (`SHIMMER_MAX_CKSUM`, default `1048576` / 1MB)
   are verified with full content checksums.
-- Files exceeding `--max-hash` (e.g. large compiled binaries in `bin/`) record
+- Files exceeding `--max-cksum` (e.g. large compiled binaries in `bin/`) record
   `mtime:size:` with the checksum omitted, verifying instantly via $O(1)$
   filesystem metadata without disk read overhead.
 
 ### Anti-Laundering Security Gate
 
 To prevent background scripts or compromised dependencies from laundering
-tampered hashes, `auto-update` is strictly gated to interactive TTY sessions
+tampered checksums, `auto-update` is strictly gated to interactive TTY sessions
 (`-t 0 && -t 1`) or explicit CI runs (`SHIMMER_CI=1`). In non-interactive
 contexts (cron, editor subshells, IDEs), `auto-update` safely degrades to `warn`.
 
@@ -117,45 +202,45 @@ contexts (cron, editor subshells, IDEs), `auto-update` safely degrades to `warn`
 
 Debug instrumentation is controlled via `SHIMMER_DEBUG_MODE`:
 
-- **`time`**: Measures per-script execution duration and outputs a single-line
-  telemetry record: `[<duration>] [<hash>] <relative_path>`.
-- **`stutter`**: Outputs telemetry and interactively pauses between each script:
-  prompts `continue stutter? [Y]` on `stderr`, proceeding on Enter or `Y`/`y`.
-
-*Tip for macOS users:* High-resolution millisecond timing requires GNU date
-(`brew install coreutils`); otherwise, standard integer second resolution is
-used.
+- **`timed`**: Measures per-script execution duration, outputs a single-line
+  telemetry record per script (`[<duration>] [<cksum>] <relative_path>`), and
+  appends an overall summary line beneath the results:
+  `[<cksum_dur> cksum] [<load_dur> load] [<total_dur> total]`.
+  (Legacy alias `time` accepted).
+- **`paused`**: Outputs telemetry and interactively pauses between each script:
+  prompts `continue paused? [Y]` on `stderr`, proceeding on Enter or `Y`/`y`.
+  (Legacy alias `stutter` accepted).
 
 ## Usage Examples
 
 Run in apply mode with default categories into `${HOME}/.local`:
 
 ```sh
-./shimmer/bin/shimmer
+./bin/shimmer
 ```
 
 Apply only the `bin` category:
 
 ```sh
-./shimmer/bin/shimmer bin
+./bin/shimmer bin
 ```
 
 Recompile the session manifest without modifying symlinks:
 
 ```sh
-./shimmer/bin/shimmer --mode=snapshot
+./bin/shimmer --mode=cksum
 ```
 
 Remove all managed symlinks pointing back to this repository:
 
 ```sh
-./shimmer/bin/shimmer --mode=remove
+./bin/shimmer --mode=remove
 ```
 
 Remove only `profile.d` symlinks:
 
 ```sh
-./shimmer/bin/shimmer --mode=remove profile.d
+./bin/shimmer --mode=remove profile.d
 ```
 
 Specify custom source and target directories:

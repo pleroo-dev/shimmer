@@ -3,22 +3,29 @@ bats = "1.14.0"
 shellcheck = "0.11.0"
 shfmt = "3.14.1"
 markdownlint-cli2 = "0.24.0"
+"aqua:ko1nksm/getoptions" = "3.3.2"
+"aqua:ko1nksm/getoptions/gengetoptions" = "3.3.2"
+
+[tasks.build]
+description = "Build standalone shimmer executable"
+run = "scripts/build.sh"
 
 [tasks.test]
 description = "Run Bats test suite"
-run = "bats ${PWD}/test"
+depends = ["build"]
+run = "bats -r ${PWD}/test"
 
 [tasks.lint]
 description = "Lint shell scripts with ShellCheck"
-run = "shellcheck -s sh shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
+run = "shellcheck -s sh bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
 
 [tasks.fmt]
 description = "Format shell scripts with shfmt"
-run = "shfmt -ln posix -i 2 -ci -w shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
+run = "shfmt -ln posix -i 2 -ci -w bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
 
 [tasks."lint:fmt"]
 description = "Check shell formatting with shfmt"
-run = "shfmt -ln posix -i 2 -ci -d shimmer/bin/shimmer shimmer/profile.d/load-manifest.sh"
+run = "shfmt -ln posix -i 2 -ci -d bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"

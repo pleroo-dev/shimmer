@@ -1,0 +1,114 @@
+# shellcheck shell=sh
+
+# @name manifest
+# @brief Session manifest compilation and signature generation module.
+# @description Compiles a deterministic, tamper-evident session manifest (manifest.tsv)
+# and sidecar checksum file (manifest.cksum) recording file signatures.
+
+MANIFEST__STAT_FLAG="-c"
+MANIFEST__STAT_FMT='%Y:%s'
+if ! stat -c '%Y:%s' / >/dev/null 2>&1; then
+  MANIFEST__STAT_FLAG="-f"
+  MANIFEST__STAT_FMT='%m:%z'
+fi
+
+# @description Computes composite signature (mtime:size:[checksum]) for a target file.
+# @arg $1 string Path to target file
+# @arg $2 integer Maximum file size in bytes for checksum computation (default: 1048576)
+# @return 0 on success, emits signature to stdout
+manifest__compute_sig() {
+  _sig_file="${1:-}"
+  _max_cksum="${2:-1048576}"
+
+  _meta="$(stat "${MANIFEST__STAT_FLAG}" "${MANIFEST__STAT_FMT}" "${_sig_file}" 2>/dev/null || true)"
+  _mtime="${_meta%%:*}"
+  _size="${_meta#*:}"
+  _ck=""
+
+  if test -n "${_size}" && test "${_max_cksum}" -gt 0 && test "${_size}" -le "${_max_cksum}" 2>/dev/null; then
+    _ck="$(cksum "${_sig_file}" 2>/dev/null)"
+    _ck="${_ck%% *}"
+  fi
+
+  printf '%s:%s:%s\n' "${_mtime}" "${_size}" "${_ck}"
+  return 0
+}
+
+# @description Compiles session manifest and sidecar cksum for managed symlinks.
+# @arg $1 string Target directory
+# @arg $2 string Source directory
+# @arg $3 string State directory
+# @arg $4 integer Maximum cksum size threshold
+# @return 0 on success
+manifest__compile() {
+  _tgt_dir="${1:-}"
+  _src_dir="${2:-}"
+  _state_dir="${3:-}"
+  _max_cksum="${4:-1048576}"
+
+  _m_dir="${SHIMMER_MANIFEST_DIR:-${_state_dir}/shimmer}"
+  test -d "${_m_dir}" || mkdir -p "${_m_dir}"
+  _m_file="${_m_dir}/manifest.tsv"
+  _h_file="${_m_dir}/manifest.cksum"
+
+  _entries="#type	real_path	spec_data	link_path
+"
+
+  # Resolve sources for checking ownership
+  _known_sources=""
+  if command -v source__read >/dev/null 2>&1; then
+    source__read ""
+    _known_sources="${SOURCE__ACTIVE_SOURCES}"
+  fi
+  if test -z "${_known_sources}" && test -n "${_src_dir}"; then
+    _known_sources="${_src_dir}	50	-"
+  fi
+
+  for _cat in profile.d bin; do
+    _cat_dir="${_tgt_dir}/${_cat}"
+    test -d "${_cat_dir}" || continue
+    _type_code="B"
+    test "${_cat}" = "profile.d" && _type_code="P"
+
+    for _item in "${_cat_dir}"/*; do
+      test -L "${_item}" || continue
+      case "${_item}" in
+        */load-manifest.sh | *--load-manifest.sh) continue ;;
+      esac
+
+      _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"
+
+      _is_owned=0
+      if test -n "${_known_sources}"; then
+        while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
+          test -n "${_s_root}" || continue
+          case "${_real_tgt}" in
+            "${_s_root}"/*)
+              _is_owned=1
+              break
+              ;;
+          esac
+        done <<EOF
+${_known_sources}
+EOF
+      elif test -n "${_src_dir}"; then
+        case "${_real_tgt}" in
+          "${_src_dir}"/*) _is_owned=1 ;;
+        esac
+      fi
+
+      test "${_is_owned}" -eq 1 || continue
+
+      test -f "${_real_tgt}" || continue
+      _sig="$(manifest__compute_sig "${_real_tgt}" "${_max_cksum}")"
+      _rel_name="${_cat}/${_item##*/}"
+      _entries="${_entries}${_type_code}	${_real_tgt}	${_sig}	${_rel_name}
+"
+    done
+  done
+
+  printf '%s' "${_entries}" >"${_m_file}"
+  _manifest_ck="$(cksum "${_m_file}" 2>/dev/null)"
+  printf '%s\n' "${_manifest_ck%% *}" >"${_h_file}"
+  return 0
+}

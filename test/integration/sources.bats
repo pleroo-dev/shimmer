@@ -1,0 +1,103 @@
+#!/usr/bin/env bats
+
+load ../test_helper
+
+setup() {
+  common_setup
+}
+
+teardown() {
+  common_teardown
+}
+
+@test "shimmer dir add persists canonical path and applies symlinks" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  extra_src="${TEST_DIR}/extra_pkgs"
+  mkdir -p "${extra_src}/tool1/bin" "${extra_src}/tool1/profile.d"
+  touch "${extra_src}/tool1/bin/tool1-bin"
+  touch "${extra_src}/tool1/profile.d/tool1.sh"
+
+  run ./bin/shimmer dir add "${extra_src}"
+  [ "$status" -eq 0 ]
+
+  # Check sources.list contains extra_pkgs
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  [ -f "${sources_file}" ]
+  grep -q "${extra_src}" "${sources_file}"
+
+  # Verify link was applied
+  [ -L "${TEST_DIR}/target/bin/tool1-bin" ]
+  [ -L "${TEST_DIR}/target/profile.d/tool1--tool1.sh" ]
+}
+
+@test "shimmer dir add supports explicit sequence and prefix attributes" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  work_src="${TEST_DIR}/work_pkgs"
+  mkdir -p "${work_src}/worktool/bin"
+  touch "${work_src}/worktool/bin/mycmd"
+
+  run ./bin/shimmer dir add "${work_src}" sequence=10 prefix=corp
+  [ "$status" -eq 0 ]
+
+  # Verify prefixed symlink
+  [ -L "${TEST_DIR}/target/bin/corp--worktool--mycmd" ]
+}
+
+@test "shimmer dir rm removes entry and prunes orphaned links" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  extra_src="${TEST_DIR}/extra_pkgs"
+  mkdir -p "${extra_src}/tool1/bin"
+  touch "${extra_src}/tool1/bin/tool1-bin"
+
+  ./bin/shimmer dir add "${extra_src}"
+  [ -L "${TEST_DIR}/target/bin/tool1-bin" ]
+
+  run ./bin/shimmer dir rm "${extra_src}"
+  [ "$status" -eq 0 ]
+
+  # Verify entry removed and link pruned
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  ! grep -q "${extra_src}" "${sources_file}" || false
+  [ ! -e "${TEST_DIR}/target/bin/tool1-bin" ]
+}
+
+@test "shimmer list shows configured sources with attributes" {
+  cd "${SANDBOX}"
+
+  src_a="${TEST_DIR}/src_a"
+  mkdir -p "${src_a}/pkg_a/bin"
+  touch "${src_a}/pkg_a/bin/bin_a"
+
+  ./bin/shimmer dir add "${src_a}" sequence=20 prefix=team
+
+  run ./bin/shimmer list
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "${src_a} (sequence=20, prefix=team, packages=pkg_a)" ]]
+}
+
+@test "shimmer apply continues cleanly when a configured source is unmounted or missing" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  valid_src="${TEST_DIR}/valid_src"
+  mkdir -p "${valid_src}/goodpkg/bin"
+  touch "${valid_src}/goodpkg/bin/goodtool"
+
+  missing_src="${TEST_DIR}/missing_dir_does_not_exist"
+
+  ./bin/shimmer dir add "${valid_src}"
+  # Manually append missing directory to sources.list
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  printf 'path=%s\n' "${missing_src}" >> "${sources_file}"
+
+  run --separate-stderr ./bin/shimmer apply
+  [ "$status" -eq 0 ]
+  [[ "$stderr" =~ "does not exist: ${missing_src}" || "$stderr" =~ "does not exist or is unmounted: ${missing_src}" ]]
+  [ -L "${TEST_DIR}/target/bin/goodtool" ]
+}

@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
 
+bats_require_minimum_version 1.5.0
+
+# Resolve repository root dynamically
+REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}" && while [ ! -f .mise.toml ] && [ "${PWD}" != "/" ]; do cd ..; done; pwd -P)"
+export REPO_ROOT
+
 common_setup() {
   TEST_DIR="$(mktemp -d)"
   TEST_DIR="$(realpath "${TEST_DIR}")"
+  export TEST_DIR
   export HOME="${TEST_DIR}/home"
   mkdir -p "${HOME}"
   export XDG_STATE_HOME="${HOME}/.local/state"
   export XDG_CONFIG_HOME="${HOME}/.config"
   export XDG_DATA_HOME="${HOME}/.local/share"
-  unset SHIMMER_MANIFEST_DIR SHIMMER_TARGET SHIMMER_CATEGORIES SHIMMER_SOURCE_DIR SHIMMER_MODE
+  unset SHIMMER_MANIFEST_DIR SHIMMER_TARGET SHIMMER_CATEGORIES SHIMMER_SOURCE_DIR SHIMMER_MODE SHIMMER_MAX_CKSUM SHIMMER_MAX_HASH SHIMMER_INTEGRITY_MODE SHIMMER_DEBUG_MODE SHIMMER_CI
 
-  # Sandbox directory containing shimmer package
+  # Sandbox directory containing shimmer root package
   SANDBOX="${TEST_DIR}/sandbox"
-  mkdir -p "${SANDBOX}/shimmer"
-  cp -r "${BATS_TEST_DIRNAME}/../shimmer/"* "${SANDBOX}/shimmer/"
-  chmod +x "${SANDBOX}/shimmer/bin/shimmer"
+  mkdir -p "${SANDBOX}/bin" "${SANDBOX}/profile.d"
+  if [ -f "${REPO_ROOT}/bin/shimmer" ]; then
+    cp "${REPO_ROOT}/bin/shimmer" "${SANDBOX}/bin/shimmer"
+    chmod +x "${SANDBOX}/bin/shimmer"
+  fi
+  if [ -f "${REPO_ROOT}/profile.d/load-manifest.sh" ]; then
+    cp "${REPO_ROOT}/profile.d/load-manifest.sh" "${SANDBOX}/profile.d/load-manifest.sh"
+    chmod +x "${SANDBOX}/profile.d/load-manifest.sh"
+  fi
 
   # Create packages
   mkdir -p "${SANDBOX}/foo/bin" "${SANDBOX}/foo/profile.d"
@@ -38,5 +51,7 @@ common_setup() {
 }
 
 common_teardown() {
-  rm -rf "${TEST_DIR}"
+  if [ -n "${TEST_DIR:-}" ] && [ -d "${TEST_DIR}" ]; then
+    rm -rf "${TEST_DIR}"
+  fi
 }

@@ -14,11 +14,8 @@ The `shimmer` script SHALL be fully compliant with POSIX `sh` standards and
 MUST NOT use non-standard shell extensions or array declarations.
 
 #### Scenario: Running under standard POSIX shell
-
-- **WHEN** the script is executed by `/bin/sh` or a POSIX-compliant shell
-  environment
-- **THEN** the script executes successfully without syntax errors or unbound
-  array errors
+- **WHEN** the script is executed by `/bin/sh` or a POSIX-compliant shell environment
+- **THEN** the script executes successfully without syntax errors or unbound array errors
 
 ### Requirement: Bracketless Condition Testing
 
@@ -26,64 +23,64 @@ All conditional evaluations in the `shimmer` script SHALL use the standard
 `test` utility and MUST NOT use bracket syntax (`[` or `[[`).
 
 #### Scenario: Validating directory existence
-
 - **WHEN** the script checks if a source package or target directory exists
-- **THEN** the check is performed using `test -d <path>` or `test -e <path>`
-  without bracket tokens
+- **THEN** the check is performed using `test -d <path>` or `test -e <path>` without bracket tokens
 
 ### Requirement: Strict POSIX Option Precedence
 
-Command-line options (`--mode`, `--source-dir`, `--target-dir`, `--state-dir`,
-`--max-hash`) SHALL precede positional arguments. Any argument not beginning
-with `--` SHALL be interpreted strictly as a category name. Option parsing SHALL
-terminate upon encountering the first non-option argument or `--`.
+Leading positional verbs (`apply`, `cksum`, `remove`, `rm`, `r`, `list`, `ls`, `l`, `dir`) SHALL be parsed as operational modes. Command-line options SHALL support dual flag syntax (`--flag=value`, `--flag value`, and `-f value`), and SHALL precede category arguments. Any remaining positional arguments SHALL be parsed as category names. Unrecognized bare directory paths SHALL be rejected with guidance toward `shimmer dir add`. Option parsing SHALL be pre-generated via getoptions.
 
 #### Scenario: Options preceding category operands
+- **WHEN** `shimmer --mode=remove --target-dir=/tmp/target bin profile.d` is executed
+- **THEN** `--mode` and `--target-dir` are parsed as options and `bin` and `profile.d` are parsed as categories
 
-- **WHEN** `shimmer --mode=remove --target-dir=/tmp/target bin profile.d` is
-  executed
-- **THEN** `--mode` and `--target-dir` are parsed as options and `bin` and
-  `profile.d` are parsed as categories
+#### Scenario: Subcommand mode unification
+- **WHEN** invoking either `shimmer remove bin` or `shimmer --mode=remove bin`
+- **THEN** the parser assigns `remove` mode and processes `bin` as a category operand
+
+#### Scenario: Mode aliasing and canonicalization
+- **WHEN** a mode alias (such as `remove`, `rm`, or `r`) is provided via positional verb or flag
+- **THEN** the parser normalizes the alias into its canonical representation (`remove`)
+
+#### Scenario: Dual flag syntax
+- **WHEN** flags are passed as either `--target-dir=/tmp/target` or `--target-dir /tmp/target` or `-t /tmp/target`
+- **THEN** the parser correctly resolves the target directory value
 
 #### Scenario: Categories following options
-
 - **WHEN** `shimmer bin --mode=remove` is executed
-- **THEN** `bin` is parsed as a category and `--mode=remove` is treated as a
-  subsequent category rather than a flag
+- **THEN** `bin` is parsed as a category and `--mode=remove` is treated as a subsequent category rather than a flag
 
-#### Scenario: Max hash option parsing
+#### Scenario: Max cksum option parsing
+- **WHEN** `shimmer --max-cksum=2097152 bin` is executed
+- **THEN** `--max-cksum` is parsed as 2097152 bytes before category processing
 
-- **WHEN** `shimmer --max-hash=2097152 bin` is executed
-- **THEN** `--max-hash` is parsed as 2097152 bytes before category processing
+#### Scenario: Rejection of bare positional directory arguments
+- **WHEN** `shimmer /path/to/pkgs` is executed
+- **THEN** the command halts with a diagnostic error on `stderr` suggesting `shimmer dir add /path/to/pkgs` and exits non-zero
 
-### Requirement: Operation Modes (Apply and Remove)
+### Requirement: Operation Modes (Apply, Cksum, Remove, and List)
 
-The script SHALL support `--mode=apply` (default) to create and update symlinks,
-`--mode=remove` to prune managed symlinks, and `--mode=snapshot` to record target
-hashes and compile the session manifest without altering symlinks.
+The script SHALL support `apply` (default) to create and update symlinks, `cksum` to record target signatures and compile session manifest, `remove` (with aliases `rm` and `r`) to prune managed symlinks, and `list` (with aliases `ls` and `l`) to output sorted directory names from which shimmer will process content alongside configured source roots.
 
 #### Scenario: Default apply mode
-
 - **WHEN** `shimmer` is executed without `--mode`
 - **THEN** it executes in apply mode, creating managed relative symlinks
 
 #### Scenario: Remove mode pruning
-
 - **WHEN** `shimmer --mode=remove` is executed
-- **THEN** it inspects the target category directories and removes only symlinks
-  whose canonical targets resolve inside `SOURCE_DIR`
+- **THEN** it inspects the target category directories and removes only symlinks whose canonical targets resolve inside configured source directories
 
 #### Scenario: Remove mode preserving external entries
-
-- **WHEN** `shimmer --mode=remove` is executed and an external file or symlink
-  exists in target
+- **WHEN** `shimmer --mode=remove` is executed and an external file or symlink exists in target
 - **THEN** the external file or external symlink is left unmodified
 
-#### Scenario: Snapshot mode manifest compilation
+#### Scenario: Cksum mode manifest compilation
+- **WHEN** `shimmer --mode=cksum` is executed
+- **THEN** it scans existing targets and compiles `${STATE_DIR}/shimmer/manifest.tsv` without creating or deleting symlinks
 
-- **WHEN** `shimmer --mode=snapshot` is executed
-- **THEN** it scans existing targets and compiles
-  `${STATE_DIR}/shimmer/manifest.tsv` without creating or deleting symlinks
+#### Scenario: List mode output
+- **WHEN** `shimmer list`, `shimmer ls`, or `shimmer l` is executed
+- **THEN** candidate package directory names beneath configured source roots are printed to stdout in sorted order, excluding hidden and underscore-prefixed directories
 
 ### Requirement: Process Locking and Concurrency Control
 
@@ -91,22 +88,16 @@ The script SHALL acquire an atomic process lock file in the state directory
 before executing operations and SHALL release the lock on termination.
 
 #### Scenario: Successful lock acquisition
-
 - **WHEN** `shimmer` executes and no other instance is running for `TARGET_DIR`
-- **THEN** it atomically creates `${state_dir}/shimmer-<HASH>.lock` containing
-  its process ID, where `<HASH>` is derived from `cksum` on `TARGET_DIR`
+- **THEN** it atomically creates `${state_dir}/shimmer-<CKSUM>.lock` containing its process ID, where `<CKSUM>` is derived from `cksum` on `TARGET_DIR`
 
 #### Scenario: Active lock conflict
-
 - **WHEN** another active process holds the lock file for `TARGET_DIR`
-- **THEN** the script outputs an error message to `stderr` and exits with a
-  non-zero status
+- **THEN** the script outputs an error message to `stderr` and exits with a non-zero status
 
 #### Scenario: Stale lock reclamation
-
 - **WHEN** a lock file exists but the recorded process ID is no longer running
-- **THEN** the script outputs a reclamation notice to `stderr`, takes over the
-  lock file, and proceeds
+- **THEN** the script outputs a reclamation notice to `stderr`, takes over the lock file, and proceeds
 
 ### Requirement: Target Directory Configuration
 
@@ -115,12 +106,10 @@ then `LOCAL_PREFIX`, then `TARGET_DIR`, and defaulting to `${HOME}/.local` if
 none are set.
 
 #### Scenario: Default target directory
-
 - **WHEN** no target overrides are set in the environment or options
 - **THEN** symlinks are created under `${HOME}/.local`
 
 #### Scenario: Target directory option override
-
 - **WHEN** `--target-dir=/tmp/custom-target` is passed to `shimmer`
 - **THEN** symlinks are created under `/tmp/custom-target`
 
@@ -132,12 +121,10 @@ followed by `SHIMMER_CATEGORIES`, followed by `SHIMMER_SUBDIRS`, defaulting to
 `bin profile.d`.
 
 #### Scenario: Default category traversal
-
 - **WHEN** `shimmer` is invoked with no category arguments and env vars unset
 - **THEN** the script processes `bin` and `profile.d`
 
 #### Scenario: Positional category arguments
-
 - **WHEN** `shimmer bin custom` is invoked with category operands
 - **THEN** the script processes `bin` and `custom`
 
@@ -148,9 +135,7 @@ repository source directory, explicitly excluding directories starting with
 `.` or `_`.
 
 #### Scenario: Discovering valid packages
-
-- **WHEN** the source directory contains `foo`, `bar`, `.git`, `.gemini`, and
-  `_`
+- **WHEN** the source directory contains `foo`, `bar`, `.git`, `.gemini`, and `_`
 - **THEN** only `foo` and `bar` are scanned as candidate package directories
 
 ### Requirement: Profile.d Namespaced Symlinking
@@ -159,10 +144,8 @@ Files located under `profile.d` subdirectories SHALL always be linked using the
 namespaced format `${pkg}--${basename}`.
 
 #### Scenario: Linking profile script
-
 - **WHEN** package `foo` provides `profile.d/some.lib`
-- **THEN** a relative symlink named `foo--some.lib` is created in
-  `${TARGET_DIR}/profile.d/` pointing to the source file
+- **THEN** a relative symlink named `foo--some.lib` is created in `${TARGET_DIR}/profile.d/` pointing to the source file
 
 ### Requirement: Binary Linking and Collision Fallback
 
@@ -171,18 +154,12 @@ basename is unique across packages, but MUST fall back to `${pkg}--${basename}`
 for all instances if duplicate basenames exist across packages.
 
 #### Scenario: Unique binary
-
-- **WHEN** package `foo` provides `bin/foo-thang` and no other package provides
-  `bin/foo-thang`
-- **THEN** a relative symlink named `foo-thang` is created in
-  `${TARGET_DIR}/bin/` pointing to `foo/bin/foo-thang`
+- **WHEN** package `foo` provides `bin/foo-thang` and no other package provides `bin/foo-thang`
+- **THEN** a relative symlink named `foo-thang` is created in `${TARGET_DIR}/bin/` pointing to `foo/bin/foo-thang`
 
 #### Scenario: Colliding binary across packages
-
-- **WHEN** package `bar` provides `bin/bar-thang` and package `zee` provides
-  `bin/bar-thang`
-- **THEN** relative symlinks named `bar--bar-thang` and `zee--bar-thang` are
-  created in `${TARGET_DIR}/bin/`
+- **WHEN** package `bar` provides `bin/bar-thang` and package `zee` provides `bin/bar-thang`
+- **THEN** relative symlinks named `bar--bar-thang` and `zee--bar-thang` are created in `${TARGET_DIR}/bin/`
 
 ### Requirement: Post-Loop Collision Warning
 
@@ -191,37 +168,27 @@ post-loop warning to `stderr` identifying the category, collided file,
 contributing packages beneath `SOURCE_DIR`, and fallback link names.
 
 #### Scenario: Warning output on conflict
-
 - **WHEN** both `bar` and `zee` contribute a conflicting binary `bar-thang`
-- **THEN** the script outputs a warning message to `stderr` matching the format:
-  `Found multiple bin/bar-thang sources beneath <SOURCE_DIR>(bar zee).`
-  `They have been linked as bar--bar-thang zee--bar-thang.`
+- **THEN** the script outputs a warning message to `stderr` matching the format: `Found multiple bin/bar-thang sources beneath <SOURCE_DIR>(bar zee).` `They have been linked as bar--bar-thang zee--bar-thang.`
 
 ### Requirement: Self-Hosting Source Directory Resolution
 
 When `shimmer` is executed from a `bin` directory (matching `*/bin/shimmer`),
-`SOURCE_DIR` SHALL resolve to two directory levels above (`bin/../..`) to target
+`SOURCE_DIR` SHALL resolve to one directory level above (`bin/..`) to target
 the repository root, enabling self-packaging and self-linking of both the
 `shimmer` executable and the `load-manifest.sh` profile loader.
 
 #### Scenario: Invoking shimmer from a bin directory
-
-- **WHEN** the script is executed from `<repo>/shimmer/bin/shimmer` or a symlink
-  resolving to it
-- **THEN** `SOURCE_DIR` resolves to `<repo>` and discovers all sibling packages
-  alongside the `shimmer` package itself
+- **WHEN** the script is executed from `<repo>/bin/shimmer` or a symlink resolving to it
+- **THEN** `SOURCE_DIR` resolves to `<repo>` and discovers all sibling packages alongside the root `shimmer` package itself
 
 #### Scenario: Self-linking shimmer executable
-
-- **WHEN** `shimmer/bin/shimmer` is present in a repository containing packages
-- **THEN** a relative symlink named `shimmer` is created under
-  `${TARGET_DIR}/bin/` pointing to the source `shimmer/bin/shimmer`
+- **WHEN** `bin/shimmer` is present in a repository containing packages
+- **THEN** a relative symlink named `shimmer` is created under `${TARGET_DIR}/bin/` pointing to the source `bin/shimmer`
 
 #### Scenario: Self-linking shimmer profile loader
-
-- **WHEN** `shimmer/profile.d/load-manifest.sh` is present in the repository
-- **THEN** a relative symlink named `shimmer--load-manifest.sh` is created under
-  `${TARGET_DIR}/profile.d/` pointing to the source loader script
+- **WHEN** `profile.d/load-manifest.sh` is present in the repository
+- **THEN** a relative symlink named `shimmer--load-manifest.sh` is created under `${TARGET_DIR}/profile.d/` pointing to the source loader script
 
 ### Requirement: External Target Collision Coexistence
 
@@ -231,31 +198,33 @@ unmodified, create the incoming package link with the `${pkg}--${basename}`
 fallback name, and emit a collision warning to `stderr`.
 
 #### Scenario: Pre-existing external regular file or script
-
 - **WHEN** a regular file exists at `${TARGET_DIR}/bin/shimmer`
-- **THEN** the existing file is preserved unmodified, the package source is
-  linked as `${TARGET_DIR}/bin/shimmer--shimmer`, and a warning is emitted to
-  `stderr` matching:
-  `Found multiple bin/shimmer sources beneath <TARGET_DIR>(external) and`
-  `<SOURCE_DIR>(shimmer). Kept external bin/shimmer; linked source as`
-  `shimmer--shimmer.`
+- **THEN** the existing file is preserved unmodified, the package source is linked as `${TARGET_DIR}/bin/shimmer--shimmer`, and a warning is emitted to `stderr` matching: `Found multiple bin/shimmer sources beneath <TARGET_DIR>(external) and` `<SOURCE_DIR>(shimmer). Kept external bin/shimmer; linked source as` `shimmer--shimmer.`
 
 #### Scenario: Pre-existing external symlink pointing outside SOURCE_DIR
-
-- **WHEN** a symlink exists at `${TARGET_DIR}/bin/tool` pointing outside
-  `SOURCE_DIR`
-- **THEN** the external symlink is preserved unmodified, the incoming package
-  source is linked as `${pkg}--tool`, and a warning is emitted to `stderr`
+- **WHEN** a symlink exists at `${TARGET_DIR}/bin/tool` pointing outside `SOURCE_DIR`
+- **THEN** the external symlink is preserved unmodified, the incoming package source is linked as `${pkg}--tool`, and a warning is emitted to `stderr`
 
 ### Requirement: Command-Line Help and Usage Information
 
-The `shimmer` script SHALL support `--help` and `-h` options, outputting usage
-synopsis, option descriptions, session manifest details, integrity modes, debug
-profiling options, and examples to standard output, and exiting with status 0
-without modifying the target directory.
+The `shimmer` script SHALL support `--help` and `-h` options, outputting usage synopsis reflecting modal verbs (`apply`, `cksum`, `remove`, `dir`, `list`), configuration file paths, source attributes, session manifest details, integrity modes, debug profiling options, and examples to standard output, exiting with status 0.
 
 #### Scenario: Displaying help with --help
-
 - **WHEN** `shimmer --help` or `shimmer -h` is executed
-- **THEN** complete usage documentation is printed to standard output and the
-  process exits with status 0
+- **THEN** complete usage documentation including modal verbs and directory options is printed to standard output and the process exits with status 0
+
+#### Scenario: Displaying help with declarative configuration reference
+- **WHEN** `shimmer --help` or `shimmer -h` is executed
+- **THEN** complete usage documentation including configuration file paths, syntax, and `dir add` attribute options is printed to standard output
+
+### Requirement: Multi-Source Package Traversal and Sequencing
+
+Package discovery SHALL iterate over all active source roots configured in `sources.list`, ordered ascending by sequence number. Packages from earlier sequence sources take precedence for canonical link creation, while identical basenames follow collision rules. If a source entry specifies a prefix attribute, created symlinks SHALL be namespaced using `${prefix}--${pkg}--${basename}` format.
+
+#### Scenario: Sequential source traversal
+- **WHEN** `sources.list` defines multiple source directories with sequence numbers
+- **THEN** package directories are scanned and processed in ascending sequence order
+
+#### Scenario: Source prefix namespacing
+- **WHEN** a source entry includes `prefix=work`
+- **THEN** symlinks created from that source root are formatted with `${prefix}--${pkg}--${basename}`

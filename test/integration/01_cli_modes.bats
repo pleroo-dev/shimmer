@@ -1,0 +1,114 @@
+#!/usr/bin/env bats
+
+load ../test_helper
+
+setup() {
+  common_setup
+}
+
+teardown() {
+  common_teardown
+}
+
+@test "default apply mode creates links and compiles manifest" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  run ./bin/shimmer
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/bin/foo-thang" ]
+  [ -L "${TEST_DIR}/target/profile.d/foo--some.lib" ]
+  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
+  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum" ]
+}
+
+@test "modal verbs apply, cksum, remove, rm, r are recognized" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  run ./bin/shimmer apply
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/bin/foo-thang" ]
+
+  run ./bin/shimmer cksum
+  [ "$status" -eq 0 ]
+  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
+  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum" ]
+
+  run ./bin/shimmer rm
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/foo-thang" ]
+
+  run ./bin/shimmer apply
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/bin/foo-thang" ]
+
+  run ./bin/shimmer r
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/foo-thang" ]
+}
+
+@test "dual flag syntax works for options" {
+  cd "${SANDBOX}"
+
+  # --flag=value
+  run ./bin/shimmer --mode=apply --target-dir="${TEST_DIR}/custom1" bin
+  [ "$status" -eq 0 ]
+  [ -d "${TEST_DIR}/custom1/bin" ]
+  [ ! -d "${TEST_DIR}/custom1/profile.d" ]
+
+  # --flag value
+  run ./bin/shimmer --mode apply --target-dir "${TEST_DIR}/custom2" bin
+  [ "$status" -eq 0 ]
+  [ -d "${TEST_DIR}/custom2/bin" ]
+
+  # -f value
+  run ./bin/shimmer -m apply -t "${TEST_DIR}/custom3" bin
+  [ "$status" -eq 0 ]
+  [ -d "${TEST_DIR}/custom3/bin" ]
+}
+
+@test "category operands follow options and restrict processing" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  run ./bin/shimmer --target-dir="${TEST_DIR}/target" bin
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/bin/foo-thang" ]
+  [ ! -d "${TEST_DIR}/target/profile.d" ]
+}
+
+@test "option parsing terminates at first non-option argument" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  # bin is treated as first category, --mode=remove is treated as second category
+  run ./bin/shimmer bin --mode=remove
+  [ "$status" -eq 0 ]
+  # Since --mode=remove was treated as category operand, mode remained 'apply'
+  [ -L "${TEST_DIR}/target/bin/foo-thang" ]
+}
+
+@test "list mode and aliases display sorted package directory names" {
+  cd "${SANDBOX}"
+
+  run ./bin/shimmer list
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "bar" ]]
+  [[ "$output" =~ "foo" ]]
+  [[ "$output" =~ "zee" ]]
+  [[ ! "$output" =~ "_ignore_dir" ]]
+  [[ ! "$output" =~ ".hidden_pkg" ]]
+
+  run ./bin/shimmer ls
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(./bin/shimmer list)" ]
+
+  run ./bin/shimmer l
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(./bin/shimmer list)" ]
+
+  run ./bin/shimmer --mode=list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(./bin/shimmer list)" ]
+}

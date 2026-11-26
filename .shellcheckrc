@@ -1,0 +1,2 @@
+# Enforce braces on variable references (${foo} instead of $foo)
+enable=require-variable-braces
