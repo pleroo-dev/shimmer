@@ -117,3 +117,43 @@ teardown() {
   [ "${status}" -eq 0 ]
   [[ "${output}" =~ "not executable" ]]
 }
+
+@test "refactor__parse_items preserves whitespace in paths" {
+  local ext_dir="${TEST_DIR}/ext tools"
+  mkdir -p "${ext_dir}"
+  touch "${ext_dir}/tool one.sh" "${ext_dir}/tool two.sh"
+  chmod +x "${ext_dir}/tool one.sh" "${ext_dir}/tool two.sh"
+
+  run refactor__parse_items "${ext_dir}/tool one.sh,${ext_dir}/tool two.sh:tool2"
+  [ "${status}" -eq 0 ]
+
+  local real_1 real_2
+  real_1="$(cd "${ext_dir}" && pwd -P)/tool one.sh"
+  real_2="$(cd "${ext_dir}" && pwd -P)/tool two.sh"
+
+  local expected
+  expected="$(printf '%s\ttool one.sh\n%s\ttool2' "${real_1}" "${real_2}")"
+  [ "${output}" = "${expected}" ]
+}
+
+@test "refactor__create_overlay prunes stale symlinks on update" {
+  local ext_dir="${TEST_DIR}/ext"
+  mkdir -p "${ext_dir}"
+  touch "${ext_dir}/t1.sh" "${ext_dir}/t2.sh"
+  chmod +x "${ext_dir}/t1.sh" "${ext_dir}/t2.sh"
+
+  local config_dir="${TEST_DIR}/config"
+  export XDG_CONFIG_HOME="${config_dir}"
+
+  # First run links t1.sh and t2.sh
+  run refactor__create_overlay "my-tools" "${ext_dir}/t1.sh,${ext_dir}/t2.sh" ""
+  [ "${status}" -eq 0 ]
+  [ -L "${config_dir}/shimmer/refactor/my-tools/bin/t1.sh" ]
+  [ -L "${config_dir}/shimmer/refactor/my-tools/bin/t2.sh" ]
+
+  # Second run removes t1.sh and only links t2.sh
+  run refactor__create_overlay "my-tools" "${ext_dir}/t2.sh" ""
+  [ "${status}" -eq 0 ]
+  [ ! -L "${config_dir}/shimmer/refactor/my-tools/bin/t1.sh" ]
+  [ -L "${config_dir}/shimmer/refactor/my-tools/bin/t2.sh" ]
+}

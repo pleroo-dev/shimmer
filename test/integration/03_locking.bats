@@ -19,10 +19,10 @@ teardown() {
 
   expected_cksum="$(printf '%s' "${TARGET_DIR}" | cksum)"
   expected_cksum="${expected_cksum%% *}"
-  lock_file="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock"
+  lock_dir="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock.d"
 
   # Lock should be cleanly removed upon termination
-  [ ! -f "${lock_file}" ]
+  [ ! -d "${lock_dir}" ]
 }
 
 @test "concurrent invocation halts when active lock is held" {
@@ -31,10 +31,10 @@ teardown() {
 
   expected_cksum="$(printf '%s' "${TARGET_DIR}" | cksum)"
   expected_cksum="${expected_cksum%% *}"
-  lock_file="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock"
+  lock_dir="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock.d"
 
-  mkdir -p "${TEST_DIR}/home/.local/state"
-  echo "$$" > "${lock_file}"
+  mkdir -p "${lock_dir}"
+  echo "$$" > "${lock_dir}/pid"
 
   run --separate-stderr ./bin/shimmer apply
   [ "$status" -ne 0 ]
@@ -47,10 +47,10 @@ teardown() {
 
   expected_cksum="$(printf '%s' "${TARGET_DIR}" | cksum)"
   expected_cksum="${expected_cksum%% *}"
-  lock_file="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock"
+  lock_dir="${TEST_DIR}/home/.local/state/shimmer-${expected_cksum}.lock.d"
 
-  mkdir -p "${TEST_DIR}/home/.local/state"
-  echo "999999" > "${lock_file}"
+  mkdir -p "${lock_dir}"
+  echo "999999" > "${lock_dir}/pid"
 
   run --separate-stderr ./bin/shimmer apply
   [ "$status" -eq 0 ]

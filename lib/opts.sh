@@ -8,6 +8,7 @@
 CMD__MODE=""
 CMD__DIR_ACTION=""
 CMD__DIR_ARGS=""
+CMD__DIR_REST=""
 CMD__SOURCE_DIR=""
 CMD__TARGET_DIR=""
 CMD__STATE_DIR=""
@@ -243,6 +244,7 @@ opts__normalize() {
   CMD__MODE=""
   CMD__DIR_ACTION=""
   CMD__DIR_ARGS=""
+  CMD__DIR_REST=""
   CMD__REFACTOR_AS=""
   CMD__REFACTOR_BIN=""
   CMD__REFACTOR_PROFILE=""
@@ -295,7 +297,28 @@ opts__normalize() {
     refactor) CMD__MODE="refactor" ;;
     dir)
       if test -z "${CMD__DIR_ACTION}"; then
-        CMD__DIR_ACTION="list"
+        if test $# -gt 0; then
+          case "$1" in
+            add | a)
+              CMD__DIR_ACTION="add"
+              shift
+              ;;
+            remove | rm | r)
+              CMD__DIR_ACTION="remove"
+              shift
+              ;;
+            list | ls | l)
+              CMD__DIR_ACTION="list"
+              shift
+              ;;
+            *)
+              log__err "Unknown dir subcommand: $1. Available: add, rm, list"
+              return 1
+              ;;
+          esac
+        else
+          CMD__DIR_ACTION="list"
+        fi
       fi
       if test "${CMD__DIR_ACTION}" = "list"; then
         CMD__MODE="list"
@@ -306,9 +329,15 @@ opts__normalize() {
     apply | *) CMD__MODE="apply" ;;
   esac
 
-  # If dir mode, collect remaining args into CMD__DIR_ARGS
+  # If dir mode, collect remaining args safely
   if test "${CMD__MODE}" = "dir"; then
     CMD__DIR_ARGS="$*"
+    CMD__DIR_REST=""
+    while test $# -gt 0; do
+      _escaped="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      CMD__DIR_REST="${CMD__DIR_REST:+${CMD__DIR_REST} }'${_escaped}'"
+      shift
+    done
   fi
 
   # If refactor mode, assign refactor variables and infer --as if missing
@@ -343,7 +372,10 @@ opts__normalize() {
     # Namespace inference when --as is omitted
     if test -z "${CMD__REFACTOR_AS}"; then
       # Check if git repo
-      _git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+      _git_root=""
+      if command -v git >/dev/null 2>&1; then
+        _git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+      fi
       if test -n "${_git_root}"; then
         CMD__REFACTOR_AS="$(basename "${_git_root}")"
       else
@@ -352,9 +384,9 @@ opts__normalize() {
         test -n "${_first_item}" || _first_item="${CMD__REFACTOR_PROFILE%%,*}"
         _first_path="${_first_item%%:*}"
         if test -n "${_first_path}"; then
-          _parent="$(dirname "${_first_path}")"
-          if test "${_parent}" != "." && test "${_parent}" != "/"; then
-            CMD__REFACTOR_AS="$(basename "$(cd "${_parent}" 2>/dev/null && pwd -P)")"
+          _parent="${_first_path%/*}"
+          if test -n "${_parent}" && test "${_parent}" != "${_first_path}" && test "${_parent}" != "." && test "${_parent}" != "/"; then
+            CMD__REFACTOR_AS="${_parent##*/}"
           else
             CMD__REFACTOR_AS="$(basename "${PWD}")"
           fi
@@ -400,12 +432,6 @@ opts__normalize() {
         /* | ./* | ../* | '~'/*)
           log__err "Positional directory arguments are not supported. Did you mean: shimmer dir add ${_arg}?"
           return 1
-          ;;
-        *)
-          if test -d "${_arg}" && test "${_arg}" != "bin" && test "${_arg}" != "profile.d" && test "${_arg}" != "lib"; then
-            log__err "Positional directory arguments are not supported. Did you mean: shimmer dir add ${_arg}?"
-            return 1
-          fi
           ;;
       esac
     done

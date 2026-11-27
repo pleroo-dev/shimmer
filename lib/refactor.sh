@@ -14,14 +14,19 @@ refactor__parse_items() {
   _payload="$1"
   test -n "${_payload}" || return 0
 
-  # Split comma-separated tokens
-  _old_ifs="${IFS}"
-  IFS=','
-  # shellcheck disable=SC2086
-  set -- ${_payload}
-  IFS="${_old_ifs}"
+  _cur="${_payload}"
+  while test -n "${_cur}"; do
+    case "${_cur}" in
+      *,*)
+        _token="${_cur%%,*}"
+        _cur="${_cur#*,}"
+        ;;
+      *)
+        _token="${_cur}"
+        _cur=""
+        ;;
+    esac
 
-  for _token in "$@"; do
     # Trim leading/trailing whitespace
     _token="${_token#"${_token%%[![:space:]]*}"}"
     _token="${_token%"${_token##*[![:space:]]}"}"
@@ -114,7 +119,7 @@ refactor__create_overlay() {
   # Create overlay category directories
   if test -n "${_bin_items}"; then
     _bin_dir="${_overlay_dir}/bin"
-    mkdir -p "${_bin_dir}"
+    rm -rf "${_bin_dir}" && mkdir -p "${_bin_dir}"
 
     printf '%s\n' "${_bin_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue
@@ -133,7 +138,7 @@ refactor__create_overlay() {
 
   if test -n "${_profile_items}"; then
     _profile_dir="${_overlay_dir}/profile.d"
-    mkdir -p "${_profile_dir}"
+    rm -rf "${_profile_dir}" && mkdir -p "${_profile_dir}"
 
     printf '%s\n' "${_profile_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue

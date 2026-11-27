@@ -33,11 +33,18 @@ You can run the full continuous integration suite locally:
 mise run ci
 ```
 
+For comprehensive multi-shell testing inside Docker across real POSIX shells (bash, dash, ksh, mksh, yash):
+
+```sh
+mise run ci:all        # Runs local CI checks followed by container matrix
+mise run ci::docker    # Runs container matrix across 4 concurrent shards
+```
+
 Individual tasks can also be run independently:
 
 ```sh
 mise run test       # Run Bats test suite
-mise run lint       # Run ShellCheck on shimmer/bin/shimmer
+mise run lint       # Run ShellCheck across bin/shimmer, lib/*.sh, scripts/*.sh
 mise run lint:fmt   # Check POSIX shell formatting
 mise run fmt        # Apply POSIX shell formatting
 mise run lint:md    # Lint markdown documentation and specs
@@ -74,9 +81,9 @@ If you are using AI CLI assistants (such as Gemini CLI, Claude Code, or Cursor):
 
 You do **not** need prior OpenSpec experience to contribute code or fixes:
 
-1. Create a branch and implement your code changes in `shimmer/bin/shimmer`.
-2. Add automated unit or integration tests in `test/shimmer.bats`.
-3. Verify your changes pass `mise run ci`.
+1. Create a branch and implement your code changes in `lib/` or `bin/shimmer`.
+2. Add automated unit or integration tests in `test/`.
+3. Verify your changes pass `mise run ci` (and optionally `mise run ci::docker` if Docker is available).
 4. Submit a Pull Request. Maintainers will gladly assist with drafting or
    updating the corresponding OpenSpec specification during review.
 

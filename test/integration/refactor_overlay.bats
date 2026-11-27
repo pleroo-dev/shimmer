@@ -91,3 +91,40 @@ EOF
   [ -L "${TARGET_DIR}/bin/mytools--deploy" ]
   [ "$("${TARGET_DIR}/bin/mytools--deploy")" = "deploying" ]
 }
+
+@test "refactor preserves paths containing spaces and prunes stale overlay symlinks on update" {
+  local ext_repo="${TEST_DIR}/ext tools with spaces"
+  mkdir -p "${ext_repo}"
+  cat <<'EOF' >"${ext_repo}/space cmd.sh"
+#!/usr/bin/env sh
+echo "space-ok"
+EOF
+  chmod +x "${ext_repo}/space cmd.sh"
+
+  cat <<'EOF' >"${ext_repo}/extra cmd.sh"
+#!/usr/bin/env sh
+echo "extra"
+EOF
+  chmod +x "${ext_repo}/extra cmd.sh"
+
+  # Initial refactor with two commands containing spaces
+  run "${SHIMMER_BIN}" refactor --as=space-pkg --bin="${ext_repo}/space cmd.sh,${ext_repo}/extra cmd.sh:extra" --target-dir="${TARGET_DIR}"
+  [ "$status" -eq 0 ]
+
+  local overlay_space="${CONFIG_DIR}/shimmer/refactor/space-pkg/bin/space cmd.sh"
+  local overlay_extra="${CONFIG_DIR}/shimmer/refactor/space-pkg/bin/extra"
+  [ -L "${overlay_space}" ]
+  [ -L "${overlay_extra}" ]
+  [ -L "${TARGET_DIR}/bin/space-pkg--space cmd.sh" ]
+  [ -L "${TARGET_DIR}/bin/space-pkg--extra" ]
+
+  # Update refactor omitting extra cmd.sh
+  run "${SHIMMER_BIN}" refactor --as=space-pkg --bin="${ext_repo}/space cmd.sh" --target-dir="${TARGET_DIR}"
+  [ "$status" -eq 0 ]
+
+  # overlay_extra must be pruned from overlay dir and target dir
+  [ -L "${overlay_space}" ]
+  [ ! -L "${overlay_extra}" ]
+  [ -L "${TARGET_DIR}/bin/space-pkg--space cmd.sh" ]
+  [ ! -L "${TARGET_DIR}/bin/space-pkg--extra" ]
+}

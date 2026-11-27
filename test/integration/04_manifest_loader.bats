@@ -29,6 +29,28 @@ teardown() {
   [[ "$output" =~ "FOO=yes" ]]
 }
 
+@test "manifest loader teardown does not unset caller environment variables" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  ./bin/shimmer apply
+  ./bin/shimmer cksum
+
+  run bash -c "
+    _type='caller_type'
+    _target='caller_target'
+    _rel='caller_rel'
+    _dur='caller_dur'
+    _arg='caller_arg'
+    _bname='caller_bname'
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    source '${SANDBOX}/profile.d/load-manifest.sh'
+    echo \"TYPE=\${_type};TARGET=\${_target};REL=\${_rel};DUR=\${_dur};ARG=\${_arg};BNAME=\${_bname}\"
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = "TYPE=caller_type;TARGET=caller_target;REL=caller_rel;DUR=caller_dur;ARG=caller_arg;BNAME=caller_bname" ]
+}
+
 @test "tampering with manifest halts session startup immediately" {
   cd "${SANDBOX}"
   export TARGET_DIR="${TEST_DIR}/target"
@@ -113,4 +135,49 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$output" =~ \[[0-9]+.*s\]\ \[[0-9a-fA-F]+\]\ profile\.d/ ]]
   [[ "$output" =~ \[[0-9]+.*s\ cksum\]\ \[[0-9]+.*s\ load\]\ \[[0-9]+.*s\ total\] ]]
+}
+
+@test "sourcing load-manifest in POSIX sh directly loads profile scripts" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  ./bin/shimmer apply
+
+  echo 'export POSIX_SH_LOADED="yes"' >> "${SANDBOX}/foo/profile.d/some.lib"
+  ./bin/shimmer cksum
+
+  run sh -c "
+    unset BASH_VERSION
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    . '${SANDBOX}/profile.d/load-manifest.sh'
+    echo \"POSIX=\$POSIX_SH_LOADED\"
+  "
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "POSIX=yes" ]]
+}
+
+@test "auto-update degrades to warn when manifest.cksum is not writable" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  ./bin/shimmer apply
+
+  # Modify source file
+  echo 'echo "tampered"' >> "${SANDBOX}/foo/profile.d/some.lib"
+
+  manifest_cksum="${TEST_DIR}/home/.local/state/shimmer/manifest.cksum"
+  orig_ck="$(cat "${manifest_cksum}")"
+  chmod 444 "${manifest_cksum}"
+
+  run --separate-stderr bash -c "
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    export SHIMMER_INTEGRITY_MODE=auto-update
+    export SHIMMER_CI=1
+    source '${SANDBOX}/profile.d/load-manifest.sh'
+  "
+  chmod 644 "${manifest_cksum}"
+  [ "$status" -eq 0 ]
+  [[ "$stderr" =~ "Integrity mismatch detected" ]]
+  [[ ! "$stderr" =~ "updated" ]]
+  [ "$(cat "${manifest_cksum}")" = "${orig_ck}" ]
 }

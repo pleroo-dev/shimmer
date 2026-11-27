@@ -28,7 +28,7 @@ All conditional evaluations in the `shimmer` script SHALL use the standard
 
 ### Requirement: Strict POSIX Option Precedence
 
-Leading positional verbs (`apply`, `cksum`, `remove`, `rm`, `r`, `list`, `ls`, `l`, `dir`) SHALL be parsed as operational modes. Command-line options SHALL support dual flag syntax (`--flag=value`, `--flag value`, and `-f value`), and SHALL precede category arguments. Any remaining positional arguments SHALL be parsed as category names. Unrecognized bare directory paths SHALL be rejected with guidance toward `shimmer dir add`. Option parsing SHALL be pre-generated via getoptions.
+Leading positional verbs SHALL be parsed as operational modes. Command-line options SHALL support dual flag syntax (`--flag=value`, `--flag value`, `-f value`) and precede category arguments. Positional directory arguments and refactor operands SHALL preserve whitespace. Bare directory paths containing path separators SHALL be rejected with guidance toward `shimmer dir add`. Option parsing SHALL be pre-generated via getoptions.
 
 #### Scenario: Options preceding category operands
 - **WHEN** `shimmer --mode=remove --target-dir=/tmp/target bin profile.d` is executed
@@ -55,8 +55,28 @@ Leading positional verbs (`apply`, `cksum`, `remove`, `rm`, `r`, `list`, `ls`, `
 - **THEN** `--max-cksum` is parsed as 2097152 bytes before category processing
 
 #### Scenario: Rejection of bare positional directory arguments
-- **WHEN** `shimmer /path/to/pkgs` is executed
-- **THEN** the command halts with a diagnostic error on `stderr` suggesting `shimmer dir add /path/to/pkgs` and exits non-zero
+- **WHEN** `shimmer /path/to/pkgs` or `shimmer ./pkgs` is executed
+- **THEN** the command halts with a diagnostic error on `stderr` suggesting `shimmer dir add <path>` and exits non-zero
+
+#### Scenario: Mode dir flag with subcommands
+- **WHEN** `shimmer --mode=dir add /path/to/pkgs` is executed
+- **THEN** the parser assigns `dir` mode and `add` action with the target directory argument
+
+#### Scenario: Preserving directory arguments with spaces
+- **WHEN** `shimmer dir add "/path with spaces/pkgs"` is executed
+- **THEN** the path is registered with its exact spaces preserved and not split into multiple arguments
+
+#### Scenario: Valid category matching local directory name
+- **WHEN** `shimmer share` is executed while a `./share` directory exists in the working directory
+- **THEN** `share` is accepted as a category operand rather than being rejected as an unsupported positional directory
+
+#### Scenario: Refactor operand paths containing spaces
+- **WHEN** `shimmer refactor --as my-tools --bin "/opt/custom tools/tool1,/opt/custom tools/tool2"` is executed
+- **THEN** both `/opt/custom tools/tool1` and `/opt/custom tools/tool2` are ingested with spaces intact into the overlay `bin/` directory
+
+#### Scenario: Clean overlay category recreation
+- **WHEN** `shimmer refactor` is re-run for an existing overlay without a previously included tool
+- **THEN** the overlay category directory is cleaned so the removed tool's symlink is pruned and does not linger
 
 ### Requirement: Operation Modes (Apply, Cksum, Remove, and List)
 
@@ -84,20 +104,22 @@ The script SHALL support `apply` (default) to create and update symlinks, `cksum
 
 ### Requirement: Process Locking and Concurrency Control
 
-The script SHALL acquire an atomic process lock file in the state directory
-before executing operations and SHALL release the lock on termination.
+The script SHALL acquire an atomic process lock directory in the state directory
+before executing any mutation operations (`dir add`, `dir rm`, `refactor`, or
+`apply`), storing its process ID in a `pid` file within the lock directory, and
+SHALL release the lock upon termination.
 
 #### Scenario: Successful lock acquisition
-- **WHEN** `shimmer` executes and no other instance is running for `TARGET_DIR`
-- **THEN** it atomically creates `${state_dir}/shimmer-<CKSUM>.lock` containing its process ID, where `<CKSUM>` is derived from `cksum` on `TARGET_DIR`
+- **WHEN** `shimmer` executes any mutation command and no other instance is running for `TARGET_DIR`
+- **THEN** it atomically creates `${state_dir}/shimmer-<CKSUM>.lock.d` containing a `pid` file with its process ID, where `<CKSUM>` is derived from `cksum` on `TARGET_DIR`
 
 #### Scenario: Active lock conflict
-- **WHEN** another active process holds the lock file for `TARGET_DIR`
+- **WHEN** another active process holds the lock directory for `TARGET_DIR`
 - **THEN** the script outputs an error message to `stderr` and exits with a non-zero status
 
 #### Scenario: Stale lock reclamation
-- **WHEN** a lock file exists but the recorded process ID is no longer running
-- **THEN** the script outputs a reclamation notice to `stderr`, takes over the lock file, and proceeds
+- **WHEN** a lock directory exists but the recorded process ID in its `pid` file is no longer running
+- **THEN** the script outputs a reclamation notice to `stderr`, safely takes over the lock directory, and proceeds
 
 ### Requirement: Target Directory Configuration
 
@@ -151,7 +173,10 @@ namespaced format `${pkg}--${basename}`.
 
 Files under `bin` SHALL default to being linked as `${basename}` when the
 basename is unique across packages, but MUST fall back to `${pkg}--${basename}`
-for all instances if duplicate basenames exist across packages.
+for all instances if duplicate basenames exist across packages. When falling
+back due to a duplicate basename, any pre-existing bare `${basename}` link in
+the target directory that resolves to any of the colliding sources MUST be
+unlinked.
 
 #### Scenario: Unique binary
 - **WHEN** package `foo` provides `bin/foo-thang` and no other package provides `bin/foo-thang`
@@ -160,6 +185,10 @@ for all instances if duplicate basenames exist across packages.
 #### Scenario: Colliding binary across packages
 - **WHEN** package `bar` provides `bin/bar-thang` and package `zee` provides `bin/bar-thang`
 - **THEN** relative symlinks named `bar--bar-thang` and `zee--bar-thang` are created in `${TARGET_DIR}/bin/`
+
+#### Scenario: Removing pre-existing bare link on collision
+- **WHEN** a bare link `${TARGET_DIR}/bin/cmd` already exists pointing to `pkgA/bin/cmd` and a new source introduces `pkgB/bin/cmd`
+- **THEN** the bare link `${TARGET_DIR}/bin/cmd` is removed and both `pkgA--cmd` and `pkgB--cmd` are created
 
 ### Requirement: Post-Loop Collision Warning
 
@@ -228,3 +257,13 @@ Package discovery SHALL iterate over all active source roots configured in `sour
 #### Scenario: Source prefix namespacing
 - **WHEN** a source entry includes `prefix=work`
 - **THEN** symlinks created from that source root are formatted with `${prefix}--${pkg}--${basename}`
+
+### Requirement: Orphaned Symlink Pruning
+
+During apply mode, the script SHALL inspect destination category directories and
+prune any managed symlink whose canonical target resolves into any configured source
+directory but is no longer present in discovered candidate packages.
+
+#### Scenario: Pruning symlink when source or package is unconfigured
+- **WHEN** a symlink in the target directory points to a package file inside a source that was removed from `sources.list` or deleted from disk
+- **THEN** the symlink is removed during apply mode

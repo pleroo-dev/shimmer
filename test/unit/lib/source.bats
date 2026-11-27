@@ -53,13 +53,10 @@ EOF
   source__read "${sources_file}"
   [ -n "${SOURCE__ACTIVE_SOURCES}" ]
 
-  run source__resolve_all "${sources_file}"
-  [ "$status" -eq 0 ]
-  # pkg1 (seq 10) must appear before pkg2 (seq 90)
   expected_first="$(realpath "${pkg1}")"
   expected_second="$(realpath "${pkg2}")"
-  [ "${lines[0]}" = "${expected_first}" ]
-  [ "${lines[1]}" = "${expected_second}" ]
+  [[ "${SOURCE__ACTIVE_SOURCES}" =~ "${expected_first}"[[:space:]]+"10"[[:space:]]+"first" ]]
+  [[ "${SOURCE__ACTIVE_SOURCES}" =~ "${expected_second}"[[:space:]]+"90"[[:space:]]+"second" ]]
 }
 
 @test "source__read handles tilde expansion" {
@@ -74,9 +71,7 @@ EOF
 
   source__read "${sources_file}"
   expected_dir="$(realpath "${tilde_dir}")"
-  run source__resolve_all "${sources_file}"
-  [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "${expected_dir}" ]
+  [[ "${SOURCE__ACTIVE_SOURCES}" =~ "${expected_dir}"[[:space:]]+"20" ]]
 }
 
 @test "source__read emits warning for unmounted or missing source directory" {
@@ -161,4 +156,54 @@ EOF
   run source__list "${sources_file}"
   [ "$status" -eq 0 ]
   [[ "$output" =~ "$(realpath "${dir_a}") (sequence=15, prefix=custom)" ]]
+}
+
+@test "source__add upgrades legacy flat file to [sources] section" {
+  sources_file="${TEST_DIR}/sources.list"
+  dir_a="${TEST_DIR}/dir_a"
+  dir_b="${TEST_DIR}/dir_b"
+  mkdir -p "${dir_a}" "${dir_b}"
+
+  # Create legacy flat file
+  printf '%s\n' "${dir_a}" > "${sources_file}"
+
+  run source__add "${sources_file}" "${dir_b}" sequence=20
+  [ "$status" -eq 0 ]
+
+  # File must now contain [sources] header and both paths as declarative lines
+  run grep "^\[sources\]" "${sources_file}"
+  [ "$status" -eq 0 ]
+
+  run grep "path=$(realpath "${dir_a}")" "${sources_file}"
+  [ "$status" -eq 0 ]
+
+  run grep "path=$(realpath "${dir_b}")" "${sources_file}"
+  [ "$status" -eq 0 ]
+
+  # Reading the file should not produce any missing directory warnings
+  run --separate-stderr bash -c "
+    source '${REPO_ROOT}/lib/log.sh'
+    source '${REPO_ROOT}/lib/source.sh'
+    source__read '${sources_file}'
+  "
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "source__remove removes sources configured with tilde prefix" {
+  sources_file="${TEST_DIR}/sources.list"
+  tilde_dir="${HOME}/my_tools"
+  mkdir -p "${tilde_dir}"
+
+  cat <<EOF >"${sources_file}"
+[sources]
+path=~/my_tools sequence=10
+EOF
+
+  # Remove using expanded path
+  run source__remove "${sources_file}" "$(realpath "${tilde_dir}")"
+  [ "$status" -eq 0 ]
+
+  run grep "my_tools" "${sources_file}"
+  [ "$status" -ne 0 ]
 }

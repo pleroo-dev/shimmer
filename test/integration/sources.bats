@@ -32,6 +32,28 @@ teardown() {
   [ -L "${TEST_DIR}/target/profile.d/tool1--tool1.sh" ]
 }
 
+@test "shimmer dir add and rm preserve paths with spaces" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  space_src="${TEST_DIR}/my space pkgs"
+  mkdir -p "${space_src}/spacetool/bin"
+  touch "${space_src}/spacetool/bin/spacecmd"
+
+  run ./bin/shimmer dir add "${space_src}"
+  [ "$status" -eq 0 ]
+
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  [ -f "${sources_file}" ]
+  grep -Fq "${space_src}" "${sources_file}"
+  [ -L "${TEST_DIR}/target/bin/spacecmd" ]
+
+  run ./bin/shimmer dir rm "${space_src}"
+  [ "$status" -eq 0 ]
+  ! grep -Fq "${space_src}" "${sources_file}"
+  [ ! -L "${TEST_DIR}/target/bin/spacecmd" ]
+}
+
 @test "shimmer dir add supports explicit sequence and prefix attributes" {
   cd "${SANDBOX}"
   export TARGET_DIR="${TEST_DIR}/target"
@@ -100,4 +122,35 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$stderr" =~ "does not exist: ${missing_src}" || "$stderr" =~ "does not exist or is unmounted: ${missing_src}" ]]
   [ -L "${TEST_DIR}/target/bin/goodtool" ]
+}
+
+@test "shimmer apply prunes links when source is removed directly from sources.list" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  src1="${TEST_DIR}/src1"
+  mkdir -p "${src1}/pkg1/bin"
+  touch "${src1}/pkg1/bin/tool1"
+  chmod +x "${src1}/pkg1/bin/tool1"
+
+  src2="${TEST_DIR}/src2"
+  mkdir -p "${src2}/pkg2/bin"
+  touch "${src2}/pkg2/bin/tool2"
+  chmod +x "${src2}/pkg2/bin/tool2"
+
+  ./bin/shimmer dir add "${src1}"
+  ./bin/shimmer dir add "${src2}"
+  [ -L "${TARGET_DIR}/bin/tool1" ]
+  [ -L "${TARGET_DIR}/bin/tool2" ]
+
+  # Manually edit sources.list to remove src1 (simulating user edit)
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  grep -v "${src1}" "${sources_file}" > "${sources_file}.tmp" && mv "${sources_file}.tmp" "${sources_file}"
+
+  run ./bin/shimmer apply
+  [ "$status" -eq 0 ]
+
+  # tool1 must be pruned because src1 is no longer in sources.list
+  [ ! -L "${TARGET_DIR}/bin/tool1" ]
+  [ -L "${TARGET_DIR}/bin/tool2" ]
 }

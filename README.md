@@ -33,15 +33,12 @@ shimmer list
 # Or: shimmer dir list
 ```
 
-In `sources.list`, section headers `[sources]` and `[aliases]` are supported:
+In `sources.list`, declarative `[sources]` entries configure persistent package roots:
 
 ```ini
 [sources]
 path=~/my-tools sequence=10 prefix=tools
 path=/opt/corp-tools sequence=20 as=corp
-
-[aliases]
-ll = ls -la
 ```
 
 ## Linking & Collision Rules
@@ -124,9 +121,9 @@ Features:
 ## Process Locking
 
 To prevent race conditions during concurrent runs, `shimmer` acquires an atomic
-lock file at `${state_dir}/shimmer-<CKSUM>.lock` (using POSIX `cksum` on the
-source directory). The lock is automatically released on exit or termination
-signals (`INT`, `TERM`, `HUP`). Stale locks from dead processes are
+lock directory at `${state_dir}/shimmer-<CKSUM>.lock.d` (using POSIX `cksum` on the
+target directory) with a `pid` record. The lock is automatically released on exit
+or termination signals (`INT`, `TERM`, `HUP`). Stale locks from dead processes are
 automatically reclaimed.
 
 ## Session Startup Manifest & Integrity Checks
@@ -163,10 +160,10 @@ The hook environment provides:
 - `SHIMMER_PRE_PATH`: The prior value of `$PATH`.
 
 Use `lib/debug/path-delta.sh` within `SHIMMER_PROFILE_POST_COMMAND` to observe `$PATH`
-modifications:
+modifications (either directly from your checkout or deployed into a shared script directory):
 
 ```sh
-export SHIMMER_PROFILE_POST_COMMAND="${HOME}/.local/lib/debug/path-delta.sh"
+export SHIMMER_PROFILE_POST_COMMAND="/path/to/shimmer/lib/debug/path-delta.sh"
 ```
 
 ### Integrity Modes
@@ -254,6 +251,9 @@ Specify custom source and target directories:
 Developer workflows are managed by [mise](https://mise.jdx.dev/):
 
 ```sh
+# Build standalone shimmer executable
+mise run build
+
 # Run Bats test suite
 mise run test
 
@@ -271,4 +271,10 @@ mise run lint:md
 
 # Run full CI verification suite
 mise run ci
+
+# Run containerized multi-shell verification matrix (requires Docker)
+mise run ci::docker
+
+# Run complete CI suite including container matrix
+mise run ci:all
 ```

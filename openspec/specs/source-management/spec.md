@@ -40,8 +40,9 @@ and optional attributes `sequence=<int>` (default `50`) and `prefix=<string>`.
 The CLI SHALL support `shimmer dir add` (and alias `shimmer dir a`) to validate,
 canonicalize, deduplicate, and persist source directories. Positional arguments
 without keys SHALL be inferred as `path=<val>`, and explicit attributes
-`path=`/`p=`, `sequence=`/`s=`, and `prefix=`/`P=` SHALL be parsed and written to
-the active sources configuration file.
+(`path=`, `sequence=`, `prefix=`) SHALL be parsed and written to `sources.list`.
+If `sources.list` is in legacy flat format without section headers, it SHALL be
+upgraded to include `[sources]` before appending entries.
 
 #### Scenario: Successfully adding a source directory
 - **WHEN** `shimmer dir add /path/to/pkgs` is invoked with a valid directory
@@ -67,9 +68,13 @@ the active sources configuration file.
 - **WHEN** `shimmer dir add ~/work/tools sequence=10 prefix=work` (or shorthands `s=10 P=work`) is invoked
 - **THEN** the entry is saved to the active sources file with `path`, `sequence=10`, and `prefix=work`
 
+#### Scenario: Migrating legacy flat sources list on add
+- **WHEN** `shimmer dir add /path/to/new` is invoked on an existing flat `sources.list` file without section headers
+- **THEN** the file is structured with `[sources]` and the new entry is appended as `path=/canonical/path ...`
+
 ### Requirement: Directory Removal
 
-The CLI SHALL support `shimmer dir remove <path>...` (and aliases `shimmer dir rm` and `shimmer dir r`) to remove source roots from `sources.list` and automatically apply symlink updates to prune orphaned links.
+The CLI SHALL support `shimmer dir remove <path>...` (and aliases `shimmer dir rm` and `shimmer dir r`) to remove source roots from `sources.list` and automatically apply symlink updates to prune orphaned links. Removal matching SHALL expand leading `~` and `~/` in stored paths to match canonical paths.
 
 #### Scenario: Successfully removing a source directory
 - **WHEN** `shimmer dir rm /path/to/pkgs` is invoked and the canonical path exists in `sources.list`
@@ -78,6 +83,10 @@ The CLI SHALL support `shimmer dir remove <path>...` (and aliases `shimmer dir r
 #### Scenario: Removing an unconfigured source directory
 - **WHEN** `shimmer dir rm /path/to/unconfigured` is invoked
 - **THEN** `sources.list` remains unchanged, a warning or notification is emitted, and apply mode executes cleanly
+
+#### Scenario: Removing a source stored with tilde prefix
+- **WHEN** `sources.list` contains `path=~/my-tools` and `shimmer dir rm ~/my-tools` or `shimmer dir rm /absolute/path/to/my-tools` is invoked
+- **THEN** the matching entry is removed from `sources.list`
 
 ### Requirement: Directory Listing
 

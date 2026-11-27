@@ -103,6 +103,44 @@ setup() {
   [ "$CMD__DIR_ACTION" = "list" ]
 }
 
+@test "opts__normalize parses --mode=dir with subcommands and flags" {
+  opts__normalize --mode=dir add /path/to/one
+  [ "$CMD__MODE" = "dir" ]
+  [ "$CMD__DIR_ACTION" = "add" ]
+  [ "$CMD__DIR_REST" = "'/path/to/one'" ]
+
+  opts__normalize -m dir rm /path/to/one
+  [ "$CMD__MODE" = "dir" ]
+  [ "$CMD__DIR_ACTION" = "remove" ]
+  [ "$CMD__DIR_REST" = "'/path/to/one'" ]
+
+  opts__normalize --mode=dir list
+  [ "$CMD__MODE" = "list" ]
+  [ "$CMD__DIR_ACTION" = "list" ]
+
+  opts__normalize --mode=dir
+  [ "$CMD__MODE" = "list" ]
+  [ "$CMD__DIR_ACTION" = "list" ]
+}
+
+@test "opts__normalize preserves spaces and quotes in CMD__DIR_REST" {
+  opts__normalize dir add "/path with spaces/tool" prefix=my-pkg
+  [ "$CMD__MODE" = "dir" ]
+  [ "$CMD__DIR_ACTION" = "add" ]
+  eval "set -- ${CMD__DIR_REST}"
+  [ "$#" -eq 2 ]
+  [ "$1" = "/path with spaces/tool" ]
+  [ "$2" = "prefix=my-pkg" ]
+}
+
+@test "opts__normalize accepts category operand even if matching directory exists" {
+  mkdir -p "${TEST_DIR}/share"
+  cd "${TEST_DIR}"
+  opts__normalize share
+  [ "$CMD__MODE" = "apply" ]
+  [ "$CMD__CATEGORIES" = "share" ]
+}
+
 @test "opts__normalize rejects bare positional directory operands" {
   run opts__normalize /path/to/dir
   [ "$status" -ne 0 ]

@@ -66,6 +66,7 @@ _link__format_internal_collisions() {
       cat = $1
       b = $2
       p = $3
+      root = $4
       key = cat "/" b
       if (key in seen) {
         if (index(" " pkgs[key] " ", " " p " ") == 0) {
@@ -77,12 +78,13 @@ _link__format_internal_collisions() {
         pkgs[key] = p
         links[key] = p "--" b
         order[n++] = key
+        srcs[key] = (root != "" ? root : src)
       }
     }
     END {
       for (i = 0; i < n; i++) {
         k = order[i]
-        printf("Found multiple %s sources beneath %s(%s). They have been linked as %s.\n", k, src, pkgs[k], links[k])
+        printf("Found multiple %s sources beneath %s(%s). They have been linked as %s.\n", k, srcs[k], pkgs[k], links[k])
       }
     }
   '
@@ -194,6 +196,28 @@ EOF
       _duplicates="$(printf '%s' "${_candidate_basenames}" | sort | uniq -d)"
     fi
 
+    # Remove any pre-existing bare links for duplicated basenames
+    if test "${_cat}" != "profile.d" && test -n "${_duplicates}"; then
+      for _dup_b in ${_duplicates}; do
+        _bare_link="${_tgt_subdir}/${_dup_b}"
+        if test -L "${_bare_link}"; then
+          _bare_tgt="$(realpath "${_bare_link}" 2>/dev/null || readlink "${_bare_link}" 2>/dev/null || true)"
+          _is_cand=0
+          while IFS='	' read -r _p _b _f _pfx _root; do
+            if test "${_bare_tgt}" = "${_f}"; then
+              _is_cand=1
+              break
+            fi
+          done <<EOF
+${_candidate_files}
+EOF
+          if test "${_is_cand}" -eq 1; then
+            rm -f "${_bare_link}"
+          fi
+        fi
+      done
+    fi
+
     _ext_collisions=""
     _external_basenames=""
     if test "${_cat}" != "profile.d"; then
@@ -257,8 +281,33 @@ EOF
 ${_candidate_files}
 EOF
       if test "${_is_candidate}" -eq 0; then
-        # Check if the destination points into ANY path previously managed or missing
+        _should_prune=0
         if test ! -e "${_existing}" || test ! -e "${_dest_target}"; then
+          _should_prune=1
+        else
+          # Check if link points into any currently configured source
+          while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
+            test -n "${_s_root}" || continue
+            case "${_dest_target}" in
+              "${_s_root}"/*)
+                _should_prune=1
+                break
+                ;;
+            esac
+          done <<SEOF
+${_configured_sources}
+SEOF
+          # Check if link was previously recorded in manifest.tsv
+          _m_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
+          if test "${_should_prune}" -eq 0 && test -f "${_m_file}"; then
+            _rel_check="${_cat}/${_existing##*/}"
+            if grep -Fq "	${_dest_target}	" "${_m_file}" 2>/dev/null || grep -Fq "	${_rel_check}" "${_m_file}" 2>/dev/null; then
+              _should_prune=1
+            fi
+          fi
+        fi
+
+        if test "${_should_prune}" -eq 1; then
           rm -f "${_existing}"
         fi
       fi
@@ -287,7 +336,7 @@ ${_duplicates}
 ${_b}
 "*)
               _is_dup=1
-              _all_collisions="${_all_collisions}${_cat}	${_b}	${_p}
+              _all_collisions="${_all_collisions}${_cat}	${_b}	${_p}	${_root}
 "
               ;;
           esac
@@ -345,7 +394,12 @@ link__remove() {
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
 
-  _configured_sources="$(_link__get_sources "${_src_dir}")" || return 0
+  if test -n "${_src_dir}"; then
+    _canon_src="$(realpath "${_src_dir}" 2>/dev/null || printf '%s' "${_src_dir}")"
+    _configured_sources="${_canon_src}	50	-"
+  else
+    _configured_sources="$(_link__get_sources "${_src_dir}")" || return 0
+  fi
 
   for _cat in ${_cats}; do
     _tgt_subdir="${_tgt_dir}/${_cat}"

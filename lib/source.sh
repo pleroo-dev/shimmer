@@ -3,12 +3,11 @@
 # @name source
 # @brief Persistent source directory management module for shimmer.
 # @description Manages configured source roots in sources.list, parsing [sources]
-# and [aliases] sections, sequence ordering, prefix overrides, tilde expansion,
+# section, sequence ordering, prefix overrides, tilde expansion,
 # and providing directory add, remove, and list functionality.
 
 SOURCE__CONFIG_FILE=""
 SOURCE__ACTIVE_SOURCES=""
-SOURCE__ACTIVE_ALIASES=""
 
 # @description Resolves the active sources.list file path.
 # @arg $1 string Optional state directory override
@@ -39,7 +38,6 @@ source__read() {
   fi
   SOURCE__CONFIG_FILE="${_file}"
   SOURCE__ACTIVE_SOURCES=""
-  SOURCE__ACTIVE_ALIASES=""
 
   test -f "${_file}" || return 0
 
@@ -90,11 +88,33 @@ source__read() {
       if (section == "sources") {
         line = $0
         gsub(/,/, " ", line)
-        n = split(line, tokens, /[ \t]+/)
         p = ""
         s = "50"
         pfx = ""
         has_custom_pfx = 0
+
+        # Tokenize preserving double-quoted strings
+        n = 0
+        len = length(line)
+        in_q = 0
+        cur_tok = ""
+        for (idx = 1; idx <= len; idx++) {
+          c = substr(line, idx, 1)
+          if (c == "\"") {
+            in_q = !in_q
+          } else if ((c == " " || c == "\t") && !in_q) {
+            if (cur_tok != "") {
+              tokens[++n] = cur_tok
+              cur_tok = ""
+            }
+          } else {
+            cur_tok = cur_tok c
+          }
+        }
+        if (cur_tok != "") {
+          tokens[++n] = cur_tok
+        }
+
         for (i = 1; i <= n; i++) {
           tok = tokens[i]
           if (tok == "") continue
@@ -123,17 +143,6 @@ source__read() {
         if (p != "") {
           print "SRC\t" p "\t" s "\t" (pfx == "" ? "-" : pfx) "\t" has_custom_pfx
         }
-      } else if (section == "aliases") {
-        eq = index($0, "=")
-        if (eq > 0) {
-          al = substr($0, 1, eq - 1)
-          ref = substr($0, eq + 1)
-          sub(/^[ \t]+/, "", al); sub(/[ \t]+$/, "", al)
-          sub(/^[ \t]+/, "", ref); sub(/[ \t]+$/, "", ref)
-          if (al != "" && ref != "") {
-            print "ALIAS\t" al "\t" ref
-          }
-        }
       }
     }
   ' "${_file}")"
@@ -157,10 +166,6 @@ source__read() {
         else
           printf 'Warning: Configured source directory does not exist: %s\n' "${_s_path}" >&2
         fi
-        ;;
-      ALIAS)
-        SOURCE__ACTIVE_ALIASES="${SOURCE__ACTIVE_ALIASES}${_col1}	${_col2}
-"
         ;;
     esac
   done <<EOF
@@ -209,17 +214,23 @@ source__add() {
     fi
 
     _formatted="path=${_canon}"
+    case "${_canon}" in
+      *[[:space:]]*) _formatted="path=\"${_canon}\"" ;;
+    esac
     if test -n "${_curr_seq}"; then
       _formatted="${_formatted} sequence=${_curr_seq}"
     fi
     if test -n "${_curr_pfx}"; then
       _pfx_key="prefix"
       test "${_curr_pfx_key}" = "as" && _pfx_key="as"
-      _formatted="${_formatted} ${_pfx_key}=${_curr_pfx}"
+      case "${_curr_pfx}" in
+        *[[:space:]]*) _formatted="${_formatted} ${_pfx_key}=\"${_curr_pfx}\"" ;;
+        *) _formatted="${_formatted} ${_pfx_key}=${_curr_pfx}" ;;
+      esac
     fi
 
     # Deduplicate: check if path is already configured in file
-    if grep -Eq "^[[:space:]]*(path=)?${_canon}([[:space:]]|$)" "${_file}" 2>/dev/null; then
+    if grep -Fq "${_canon}" "${_file}" 2>/dev/null; then
       return 0
     fi
 
@@ -248,7 +259,30 @@ source__add() {
       mv -f "${_tmp}" "${_file}"
     else
       if test -s "${_file}"; then
-        printf '%s\n' "${_formatted}" >>"${_file}"
+        _tmp="${_file}.tmp.$$"
+        {
+          printf '[sources]\n'
+          while IFS= read -r _old_line || test -n "${_old_line}"; do
+            _trimmed="${_old_line#"${_old_line%%[![:space:]]*}"}"
+            _trimmed="${_trimmed%"${_trimmed##*[![:space:]]}"}"
+            case "${_trimmed}" in
+              "" | "#"*)
+                printf '%s\n' "${_old_line}"
+                ;;
+              path=* | p=*)
+                printf '%s\n' "${_old_line}"
+                ;;
+              *)
+                case "${_trimmed}" in
+                  *[[:space:]]*) printf 'path="%s"\n' "${_trimmed}" ;;
+                  *) printf 'path=%s\n' "${_trimmed}" ;;
+                esac
+                ;;
+            esac
+          done <"${_file}"
+          printf '%s\n' "${_formatted}"
+        } >"${_tmp}"
+        mv -f "${_tmp}" "${_file}"
       else
         printf '[sources]\n%s\n' "${_formatted}" >>"${_file}"
       fi
@@ -335,7 +369,7 @@ source__remove() {
     _canon="$(realpath "${_operand}" 2>/dev/null || printf '%s' "${_operand}")"
 
     _tmp="${_file}.tmp.$$"
-    awk -v target="${_canon}" '
+    awk -v target="${_canon}" -v home="${HOME}" '
       {
         line = $0
         sub(/#.*/, "", line)
@@ -346,7 +380,27 @@ source__remove() {
           next
         }
         p = ""
-        n = split(line, tokens, /[ \t]+/)
+        n = 0
+        len = length(line)
+        in_q = 0
+        cur_tok = ""
+        for (idx = 1; idx <= len; idx++) {
+          c = substr(line, idx, 1)
+          if (c == "\"") {
+            in_q = !in_q
+          } else if ((c == " " || c == "\t") && !in_q) {
+            if (cur_tok != "") {
+              tokens[++n] = cur_tok
+              cur_tok = ""
+            }
+          } else {
+            cur_tok = cur_tok c
+          }
+        }
+        if (cur_tok != "") {
+          tokens[++n] = cur_tok
+        }
+
         for (i = 1; i <= n; i++) {
           tok = tokens[i]
           tok_lower = tolower(tok)
@@ -358,6 +412,11 @@ source__remove() {
             p = tok
             break
           }
+        }
+        if (p == "~") {
+          p = home
+        } else if (substr(p, 1, 2) == "~/") {
+          p = home substr(p, 2)
         }
         if (p == target) next
         print $0
@@ -387,21 +446,4 @@ source__list() {
 ${SOURCE__ACTIVE_SOURCES}
 EOF
   return 0
-}
-
-# @description Returns space-separated active source paths ordered ascending by sequence.
-# @arg $1 string Optional sources file path
-# @return 0 on success, emits paths to stdout
-source__resolve_all() {
-  _file="${1:-}"
-  source__read "${_file}"
-
-  if test -z "${SOURCE__ACTIVE_SOURCES}"; then
-    return 0
-  fi
-
-  printf '%s' "${SOURCE__ACTIVE_SOURCES}" | sort -t'	' -k2,2n | while IFS='	' read -r _src _seq _pfx _custom; do
-    test -n "${_src}" || continue
-    printf '%s\n' "${_src}"
-  done
 }

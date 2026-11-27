@@ -17,27 +17,26 @@ teardown() {
   expected_lock="$(lock__path "${TEST_DIR}/state" "/custom/target")"
   expected_cksum="$(printf '/custom/target' | cksum)"
   expected_cksum="${expected_cksum%% *}"
-  [ "$expected_lock" = "${TEST_DIR}/state/shimmer-${expected_cksum}.lock" ]
+  [ "$expected_lock" = "${TEST_DIR}/state/shimmer-${expected_cksum}.lock.d" ]
 }
 
 @test "lock__acquire creates lock file with current PID and releases cleanly" {
   expected_lock="$(lock__path "${TEST_DIR}/state" "${TEST_DIR}/target")"
   lock__acquire "${TEST_DIR}/state" "${TEST_DIR}/target"
-  [ -f "${expected_lock}" ]
-  recorded_pid="$(cat "${expected_lock}")"
+  [ -d "${expected_lock}" ]
+  [ -f "${expected_lock}/pid" ]
+  recorded_pid="$(cat "${expected_lock}/pid")"
   [ "$recorded_pid" = "$$" ]
 
   lock__release
-  [ ! -f "${expected_lock}" ]
+  [ ! -d "${expected_lock}" ]
 }
 
 @test "lock__acquire fails when active PID holds lock" {
   lock_path="$(lock__path "${TEST_DIR}/state" "${TEST_DIR}/target")"
-  mkdir -p "${TEST_DIR}/state"
-  # Use current process PID ($$) which is guaranteed alive
-  echo "$$" > "${lock_path}"
+  mkdir -p "${lock_path}"
+  echo "$$" > "${lock_path}/pid"
 
-  # Run in subshell so PID differs
   run --separate-stderr bash -c "
     source '${REPO_ROOT}/lib/log.sh'
     source '${REPO_ROOT}/lib/lock.sh'
@@ -49,12 +48,11 @@ teardown() {
 
 @test "lock__acquire reclaims stale lock when PID is dead" {
   lock_path="$(lock__path "${TEST_DIR}/state" "${TEST_DIR}/target")"
-  mkdir -p "${TEST_DIR}/state"
-  # PID 999999 is almost certainly non-existent
-  echo "999999" > "${lock_path}"
+  mkdir -p "${lock_path}"
+  echo "999999" > "${lock_path}/pid"
 
   run --separate-stderr lock__acquire "${TEST_DIR}/state" "${TEST_DIR}/target"
   [ "$status" -eq 0 ]
   [[ "$stderr" =~ "Reclaiming stale lock" ]]
-  [ -f "${lock_path}" ]
+  [ -d "${lock_path}" ]
 }

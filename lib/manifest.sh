@@ -5,11 +5,19 @@
 # @description Compiles a deterministic, tamper-evident session manifest (manifest.tsv)
 # and sidecar checksum file (manifest.cksum) recording file signatures.
 
-MANIFEST__STAT_FLAG="-c"
-MANIFEST__STAT_FMT='%Y:%s'
-if ! stat -c '%Y:%s' / >/dev/null 2>&1; then
-  MANIFEST__STAT_FLAG="-f"
-  MANIFEST__STAT_FMT='%m:%z'
+MANIFEST__STAT_FLAG="${SHIMMER_STAT_FLAG:-}"
+MANIFEST__STAT_FMT="${SHIMMER_STAT_FMT:-}"
+if test -z "${MANIFEST__STAT_FLAG}"; then
+  case "$(uname -s 2>/dev/null)" in
+    Darwin | *BSD*)
+      MANIFEST__STAT_FLAG="-f"
+      MANIFEST__STAT_FMT='%m:%z'
+      ;;
+    *)
+      MANIFEST__STAT_FLAG="-c"
+      MANIFEST__STAT_FMT='%Y:%s'
+      ;;
+  esac
 fi
 
 # @description Computes composite signature (mtime:size:[checksum]) for a target file.

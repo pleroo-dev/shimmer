@@ -86,11 +86,13 @@ their recorded `link_path`.
 ### Requirement: Anti-Laundering Execution Gating
 
 Automatic checksum updates in `manifest.tsv` SHALL be gated to prevent silent
-cksum laundering by automated background processes.
+cksum laundering by automated background processes, and SHALL verify write
+permissions for both `manifest.tsv` and `manifest.cksum` before modifying
+manifest state.
 
 #### Scenario: Auto-update in interactive session
 - **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` and an interactive TTY is attached
-- **THEN** cksum updates are permitted and written to `manifest.tsv`
+- **THEN** cksum updates are permitted and written to `manifest.tsv` and `manifest.cksum`
 
 #### Scenario: Auto-update in CI environment
 - **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` and `SHIMMER_CI=1` is set
@@ -99,6 +101,10 @@ cksum laundering by automated background processes.
 #### Scenario: Auto-update in non-interactive background session
 - **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` without an interactive TTY or CI flag
 - **THEN** `auto-update` degrades to `warn` mode and does not modify `manifest.tsv`
+
+#### Scenario: Auto-update with unwritable checksum sidecar
+- **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` is authorized but `manifest.cksum` is not writable
+- **THEN** `auto-update` degrades to `warn` mode and leaves `manifest.tsv` unmodified
 
 ### Requirement: Startup Debug Telemetry and Step Debugging
 
@@ -115,10 +121,12 @@ for script execution timing (`timed`, with legacy alias `time`) and interactive 
 
 ### Requirement: Session Initialization Output Stream
 
-`load-manifest.sh` SHALL support emitting shell sourcing statements to standard
-output when executed directly or when `SHIMMER_OUTPUT=eval` is set, outputting
-verified `profile.d` scripts as `. "$real_path"` in natural version-sorted order
-suitable for evaluation via `eval "$( ... )"` or `source <( ... )`.
+`load-manifest.sh` SHALL support emitting shell sourcing statements to stdout
+when executed directly or when `SHIMMER_OUTPUT=eval` is set, outputting verified
+`profile.d` scripts as `. "$real_path"` in natural version-sorted order (`sort -Vf`).
+When sourced under Zsh (`ZSH_EVAL_CONTEXT`), Bash (`BASH_SOURCE`), or standard
+POSIX shells (`${0##*/}` not ending in `load-manifest.sh`), verified profile
+scripts SHALL be sourced directly into the calling shell.
 
 #### Scenario: Emitting eval stream for verified profile scripts
 - **WHEN** `load-manifest.sh` is executed directly or with `SHIMMER_OUTPUT=eval` and all signatures match
@@ -132,16 +140,30 @@ suitable for evaluation via `eval "$( ... )"` or `source <( ... )`.
 - **WHEN** `SHIMMER_INTEGRITY_MODE=skip` and a signature mismatch occurs in eval mode
 - **THEN** the mismatched script is omitted from the emitted `stdout` stream while verified scripts are emitted in sorted order
 
+#### Scenario: Direct sourcing under POSIX sh and dash
+- **WHEN** `. "${TARGET_DIR}/profile.d/shimmer--load-manifest.sh"` is executed in `/bin/sh` or `/bin/dash` where `BASH_VERSION` and `ZSH_VERSION` are unset
+- **THEN** verified profile scripts are sourced directly into the calling shell rather than outputting eval statements
+
 ### Requirement: Modular Function Architecture and Session Teardown
 
 The `load-manifest.sh` script SHALL be structured as modular single-purpose
-functions called by an internal driver. Sourcing the loader MUST NOT leak
-internal functions or scratch variables into the calling shell environment,
-explicitly cleaning them up via `unset -f` and `unset` upon completion or exit.
+functions called by an internal driver. All internal functions, loop indices,
+and scratch variables SHALL be strictly namespaced with the `_shimmer_` prefix.
+Sourcing the loader MUST NOT leak internal state or unset unrelated generic
+variables in the calling shell environment, explicitly cleaning up only
+`_shimmer_*` functions and variables via `unset -f` and `unset` upon completion.
 
 #### Scenario: Script function encapsulation and teardown
 - **WHEN** `load-manifest.sh` is sourced in an interactive or subshell session
 - **THEN** internal `_shimmer_*` functions and temporary variables are unset upon completion, leaving no leaked state in the calling environment
+
+#### Scenario: Preserving user environment variables on session teardown
+- **WHEN** a shell session defines generic variables such as `_target`, `_arg`, or `_type` prior to sourcing `load-manifest.sh`
+- **THEN** those user variables remain intact and defined after `load-manifest.sh` finishes execution
+
+#### Scenario: Optimized stat flag detection
+- **WHEN** `load-manifest.sh` is sourced repeatedly in interactive shell startups
+- **THEN** it resolves stat format flags without executing redundant `stat` probe commands on every invocation
 
 ### Requirement: Session Startup Profile Hooks
 

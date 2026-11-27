@@ -88,3 +88,31 @@ teardown() {
   [ -L "${TARGET_DIR}/bin/external-link" ]
   [ -f "${TARGET_DIR}/bin/regular-file" ]
 }
+
+@test "internal binary collision cleans up pre-existing bare link when new package collides" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  src_a="${TEST_DIR}/src_a"
+  mkdir -p "${src_a}/pkgA/bin"
+  touch "${src_a}/pkgA/bin/mytool"
+  chmod +x "${src_a}/pkgA/bin/mytool"
+
+  ./bin/shimmer dir add "${src_a}"
+  [ -L "${TARGET_DIR}/bin/mytool" ]
+  [ ! -e "${TARGET_DIR}/bin/pkgA--mytool" ]
+
+  # Now introduce a colliding second source with pkgB providing the same binary
+  src_b="${TEST_DIR}/src_b"
+  mkdir -p "${src_b}/pkgB/bin"
+  touch "${src_b}/pkgB/bin/mytool"
+  chmod +x "${src_b}/pkgB/bin/mytool"
+
+  run --separate-stderr ./bin/shimmer dir add "${src_b}"
+  [ "$status" -eq 0 ]
+
+  # Bare link must be unlinked; both prefixed links must exist
+  [ ! -L "${TARGET_DIR}/bin/mytool" ]
+  [ -L "${TARGET_DIR}/bin/pkgA--mytool" ]
+  [ -L "${TARGET_DIR}/bin/pkgB--mytool" ]
+}

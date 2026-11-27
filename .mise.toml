@@ -1,3 +1,9 @@
+[env]
+MISE_JOBS = "${MISE_JOBS:-4}"
+SHIMMER_SHELL_COMPARE = "/opt/dash_0.5.12/bin/dash"
+SHIMMER_SHELL_MATCH = "bash*|dash*|ksh*|mksh*|yash*"
+SHIMMER_DOCKER_IMAGE = "shimmer-test"
+
 [tools]
 bats = "1.14.0"
 shellcheck = "0.11.0"
@@ -11,9 +17,30 @@ description = "Build standalone shimmer executable"
 run = "scripts/build.sh"
 
 [tasks.test]
-description = "Run Bats test suite"
+description = "Run Bats test suite (optionally against a target shell family)"
 depends = ["build"]
-run = "bats -r ${PWD}/test"
+run = '''
+#!/bin/sh
+set -eu
+TARGET="${1:-}"
+if test -n "$TARGET"; then
+  if test -x /opt/shvr/entrypoint.sh; then
+    case "$TARGET" in
+      ksh) MATCH="ksh*|mksh*" ;;
+      *) MATCH="${TARGET}*" ;;
+    esac
+    /opt/shvr/entrypoint.sh \
+      --compare "${SHIMMER_SHELL_COMPARE:-/opt/dash_0.5.12/bin/dash}" \
+      --match "$MATCH" \
+      -- \
+      -c 'export SHIMMER_TEST_SHELL="$0" && bats -r ${PWD}/test'
+  else
+    SHIMMER_TEST_SHELL="$(command -v "$TARGET" 2>/dev/null || command -v sh)" bats -r ${PWD}/test
+  fi
+else
+  bats -r ${PWD}/test
+fi
+'''
 
 [tasks.lint]
 description = "Lint shell scripts with ShellCheck"
@@ -35,3 +62,68 @@ run = "markdownlint-cli2 README.md CONTRIBUTING.md '.github/**/*.md' 'openspec/*
 description = "Run full continuous integration verification suite"
 depends = ["lint", "lint:fmt", "lint:md", "test"]
 run = "openspec validate --specs --strict"
+
+[tasks."ci::docker:build"]
+description = "Build container test image"
+depends = ["build"]
+run = '''
+#!/bin/sh
+set -eu
+if ! command -v docker >/dev/null 2>&1; then
+  printf 'Error: docker is required for container matrix verification\n' >&2
+  exit 1
+fi
+docker build -t "${SHIMMER_DOCKER_IMAGE:-shimmer-test}" -f dockerfile.ci .
+'''
+
+[tasks."ci::docker:describe"]
+description = "Profile runner environment once"
+depends = ["ci::docker:build"]
+run = '''
+docker run --rm \
+  --env SHIMMER_HOST_ARCH="$(uname -m)" \
+  --env GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+  --env RUNNER_NAME="${RUNNER_NAME:-}" \
+  --entrypoint /bin/sh \
+  --volume "${PWD}:/workspace" -w /workspace "${SHIMMER_DOCKER_IMAGE:-shimmer-test}" \
+  scripts/describe-runner.sh
+'''
+
+[tasks."ci::docker:bash"]
+description = "Matrix shard 1: bash shells"
+depends = ["ci::docker:describe"]
+run = 'scripts/run-docker-matrix.sh bash'
+
+[tasks."ci::docker:dash"]
+description = "Matrix shard 2: dash shells"
+depends = ["ci::docker:describe"]
+run = 'scripts/run-docker-matrix.sh dash'
+
+[tasks."ci::docker:ksh"]
+description = "Matrix shard 3: ksh and mksh shells"
+depends = ["ci::docker:describe"]
+run = 'scripts/run-docker-matrix.sh ksh'
+
+[tasks."ci::docker:yash"]
+description = "Matrix shard 4: yash shells"
+depends = ["ci::docker:describe"]
+run = 'scripts/run-docker-matrix.sh yash'
+
+[tasks."ci::docker:custom"]
+description = "Run custom shell match pattern in container"
+depends = ["ci::docker:describe"]
+run = 'scripts/run-docker-matrix.sh "$@"'
+
+[tasks."ci::docker"]
+description = "Run container multi-shell matrix across 4 concurrent shards"
+depends = [
+  "ci::docker:bash",
+  "ci::docker:dash",
+  "ci::docker:ksh",
+  "ci::docker:yash",
+]
+
+[tasks."ci:all"]
+description = "Run standard CI checks followed by multi-shell container matrix verification"
+depends = ["ci", "ci::docker"]
+

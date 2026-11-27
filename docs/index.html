@@ -1,0 +1,849 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shimmer — Standalone POSIX Shim and Symlink Manager</title>
+    <meta
+      name="description"
+      content="Lightweight, POSIX-compliant shim and symlink manager for linking modular package subtrees into standard destination prefixes with cryptographic session manifests."
+    />
+    <style>
+      @layer config, resets, components, utilities, overrides;
+
+      @layer config {
+        :root {
+          color-scheme: light dark;
+
+          /* Color tokens (OKLCH with light-dark) */
+          --shm-color-text-default: light-dark(oklch(20% 0.01 250), oklch(93% 0.01 250));
+          --shm-color-text-muted: light-dark(oklch(46% 0.02 250), oklch(70% 0.02 250));
+          --shm-color-text-on-primary: oklch(99% 0 0);
+          --shm-color-text-primary: light-dark(oklch(45% 0.18 250), oklch(75% 0.15 250));
+
+          --shm-color-bg-default: light-dark(oklch(99% 0.005 250), oklch(16% 0.01 250));
+          --shm-color-bg-subtle: light-dark(oklch(96% 0.01 250), oklch(21% 0.015 250));
+          --shm-color-bg-surface: light-dark(oklch(100% 0 0), oklch(24% 0.015 250));
+          --shm-color-bg-code: light-dark(oklch(94% 0.015 250), oklch(18% 0.02 250));
+          --shm-color-bg-primary: oklch(50% 0.2 250);
+          --shm-color-bg-primary-hover: oklch(43% 0.2 250);
+
+          --shm-color-border-default: light-dark(oklch(86% 0.01 250), oklch(32% 0.015 250));
+          --shm-color-border-subtle: light-dark(oklch(92% 0.01 250), oklch(27% 0.015 250));
+          --shm-color-border-primary: oklch(50% 0.2 250);
+
+          /* Spacing Scale */
+          --shm-space-1: 0.25rem;
+          --shm-space-2: 0.5rem;
+          --shm-space-3: 0.75rem;
+          --shm-space-4: 1rem;
+          --shm-space-6: 1.5rem;
+          --shm-space-8: 2rem;
+          --shm-space-12: 3rem;
+          --shm-space-16: 4rem;
+
+          /* Typography */
+          --shm-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          --shm-font-family-code: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
+          --shm-font-size-xs: 0.75rem;
+          --shm-font-size-sm: 0.875rem;
+          --shm-font-size-md: 1rem;
+          --shm-font-size-lg: 1.125rem;
+          --shm-font-size-xl: 1.25rem;
+          --shm-font-size-2xl: 1.5rem;
+          --shm-font-size-3xl: 2rem;
+
+          --shm-font-weight-normal: 400;
+          --shm-font-weight-medium: 500;
+          --shm-font-weight-bold: 700;
+
+          --shm-line-height-tight: 1.25;
+          --shm-line-height-base: 1.6;
+
+          /* Borders and Shadows */
+          --shm-border-radius-sm: 0.25rem;
+          --shm-border-radius-md: 0.5rem;
+          --shm-border-radius-lg: 0.75rem;
+          --shm-border-width: 1px;
+
+          --shm-shadow-sm: 0 0.0625rem 0.125rem oklch(0% 0 0 / 0.06);
+          --shm-shadow-md: 0 0.25rem 0.5rem oklch(0% 0 0 / 0.08);
+
+          /* Transitions */
+          --shm-duration-fast: 150ms;
+          --shm-duration-base: 250ms;
+          --shm-easing-default: ease;
+        }
+
+        [data-theme="light"] {
+          color-scheme: light;
+        }
+
+        [data-theme="dark"] {
+          color-scheme: dark;
+        }
+      }
+
+      @layer resets {
+        *,
+        *::before,
+        *::after {
+          box-sizing: border-box;
+          margin: 0;
+          padding: 0;
+        }
+
+        html {
+          scroll-behavior: smooth;
+        }
+
+        body {
+          display: flex;
+          flex-direction: column;
+          min-block-size: 100vh;
+          font-family: var(--shm-font-family);
+          font-size: var(--shm-font-size-md);
+          font-weight: var(--shm-font-weight-normal);
+          line-height: var(--shm-line-height-base);
+          color: var(--shm-color-text-default);
+          background-color: var(--shm-color-bg-default);
+        }
+
+        h1,
+        h2,
+        h3,
+        h4 {
+          line-height: var(--shm-line-height-tight);
+          font-weight: var(--shm-font-weight-bold);
+          color: var(--shm-color-text-default);
+        }
+
+        p,
+        ul,
+        ol {
+          margin-block-end: var(--shm-space-4);
+        }
+
+        ul,
+        ol {
+          padding-inline-start: var(--shm-space-6);
+        }
+
+        li {
+          margin-block-end: var(--shm-space-2);
+        }
+
+        a {
+          color: var(--shm-color-text-primary);
+          text-decoration: underline;
+          text-underline-offset: 0.15em;
+          transition: opacity var(--shm-duration-fast) var(--shm-easing-default);
+        }
+
+        a:hover {
+          opacity: 0.8;
+        }
+
+        code,
+        kbd,
+        samp,
+        pre {
+          font-family: var(--shm-font-family-code);
+          font-size: 0.9em;
+        }
+
+        code:not(pre code) {
+          padding: 0.15em 0.35em;
+          border-radius: var(--shm-border-radius-sm);
+          background-color: var(--shm-color-bg-code);
+          border: var(--shm-border-width) solid var(--shm-color-border-subtle);
+        }
+
+        pre {
+          overflow-x: auto;
+          margin-block-end: var(--shm-space-4);
+          padding: var(--shm-space-4);
+          border-radius: var(--shm-border-radius-md);
+          background-color: var(--shm-color-bg-code);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+        }
+
+        table {
+          inline-size: 100%;
+          border-collapse: collapse;
+          margin-block-end: var(--shm-space-6);
+        }
+
+        th,
+        td {
+          padding: var(--shm-space-2) var(--shm-space-3);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+          text-align: start;
+        }
+
+        th {
+          background-color: var(--shm-color-bg-subtle);
+          font-weight: var(--shm-font-weight-bold);
+        }
+      }
+
+      @layer components {
+        /* Header / Navbar Component */
+        .c-shm-header {
+          position: sticky;
+          inset-block-start: 0;
+          z-index: 100;
+          background-color: var(--shm-color-bg-surface);
+          border-block-end: var(--shm-border-width) solid var(--shm-color-border-default);
+          box-shadow: var(--shm-shadow-sm);
+        }
+
+        .c-shm-header__inner {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          max-inline-size: 80rem;
+          margin-inline: auto;
+          padding: var(--shm-space-3) var(--shm-space-4);
+        }
+
+        .c-shm-header__brand {
+          display: flex;
+          align-items: center;
+          gap: var(--shm-space-2);
+          text-decoration: none;
+          color: var(--shm-color-text-default);
+          font-size: var(--shm-font-size-lg);
+          font-weight: var(--shm-font-weight-bold);
+        }
+
+        .c-shm-header__nav {
+          display: flex;
+          align-items: center;
+          gap: var(--shm-space-4);
+          list-style: none;
+          margin: 0;
+          padding: 0;
+        }
+
+        .c-shm-header__link {
+          text-decoration: none;
+          color: var(--shm-color-text-muted);
+          font-weight: var(--shm-font-weight-medium);
+          font-size: var(--shm-font-size-sm);
+        }
+
+        .c-shm-header__link:hover,
+        .c-shm-header__link:focus-visible {
+          color: var(--shm-color-text-primary);
+        }
+
+        .c-shm-theme-toggle {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          padding: var(--shm-space-1) var(--shm-space-3);
+          font-size: var(--shm-font-size-xs);
+          font-family: inherit;
+          color: var(--shm-color-text-default);
+          background-color: var(--shm-color-bg-subtle);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+          border-radius: var(--shm-border-radius-sm);
+          cursor: pointer;
+        }
+
+        /* Hero Component */
+        .c-shm-hero {
+          padding-block: var(--shm-space-12);
+          background-color: var(--shm-color-bg-subtle);
+          border-block-end: var(--shm-border-width) solid var(--shm-color-border-default);
+          text-align: center;
+        }
+
+        .c-shm-hero__container {
+          max-inline-size: 55rem;
+          margin-inline: auto;
+          padding-inline: var(--shm-space-4);
+        }
+
+        .c-shm-hero__title {
+          font-size: clamp(2rem, 5cqi, 3rem);
+          margin-block-end: var(--shm-space-4);
+        }
+
+        .c-shm-hero__lead {
+          font-size: var(--shm-font-size-lg);
+          color: var(--shm-color-text-muted);
+          margin-block-end: var(--shm-space-6);
+        }
+
+        .c-shm-hero__actions {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: var(--shm-space-3);
+          margin-block-end: var(--shm-space-6);
+        }
+
+        .c-shm-button {
+          display: inline-flex;
+          align-items: center;
+          padding: var(--shm-space-2) var(--shm-space-6);
+          font-size: var(--shm-font-size-md);
+          font-weight: var(--shm-font-weight-medium);
+          text-decoration: none;
+          border-radius: var(--shm-border-radius-md);
+          cursor: pointer;
+          transition: background-color var(--shm-duration-fast) var(--shm-easing-default);
+        }
+
+        .c-shm-button--primary {
+          color: var(--shm-color-text-on-primary);
+          background-color: var(--shm-color-bg-primary);
+          border: var(--shm-border-width) solid var(--shm-color-border-primary);
+        }
+
+        .c-shm-button--primary:hover {
+          background-color: var(--shm-color-bg-primary-hover);
+          opacity: 1;
+        }
+
+        .c-shm-button--secondary {
+          color: var(--shm-color-text-default);
+          background-color: var(--shm-color-bg-surface);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+        }
+
+        .c-shm-button--secondary:hover {
+          background-color: var(--shm-color-bg-subtle);
+          opacity: 1;
+        }
+
+        /* Diataxis Quad Badge Nav */
+        .c-shm-quad-grid {
+          display: grid;
+          gap: var(--shm-space-4);
+          grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+          margin-block-start: var(--shm-space-8);
+          text-align: start;
+        }
+
+        .c-shm-quad-card {
+          padding: var(--shm-space-4);
+          background-color: var(--shm-color-bg-surface);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+          border-radius: var(--shm-border-radius-md);
+          box-shadow: var(--shm-shadow-sm);
+          text-decoration: none;
+          color: inherit;
+          transition: transform var(--shm-duration-fast) var(--shm-easing-default), border-color var(--shm-duration-fast) var(--shm-easing-default);
+        }
+
+        .c-shm-quad-card:hover {
+          opacity: 1;
+          transform: translateY(-0.125rem);
+          border-color: var(--shm-color-border-primary);
+        }
+
+        .c-shm-quad-card__tag {
+          display: inline-block;
+          font-size: var(--shm-font-size-xs);
+          font-weight: var(--shm-font-weight-bold);
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          color: var(--shm-color-text-primary);
+          margin-block-end: var(--shm-space-2);
+        }
+
+        .c-shm-quad-card__title {
+          font-size: var(--shm-font-size-lg);
+          margin-block-end: var(--shm-space-1);
+        }
+
+        .c-shm-quad-card__description {
+          font-size: var(--shm-font-size-sm);
+          color: var(--shm-color-text-muted);
+          margin: 0;
+        }
+
+        /* Layout Structure */
+        .c-shm-layout {
+          display: flex;
+          flex-direction: column;
+          flex: 1 1 auto;
+          max-inline-size: 80rem;
+          margin-inline: auto;
+          inline-size: 100%;
+          padding: var(--shm-space-8) var(--shm-space-4);
+        }
+
+        .c-shm-section {
+          margin-block-end: var(--shm-space-16);
+          scroll-margin-block-start: 4rem;
+        }
+
+        .c-shm-section__header {
+          border-block-end: var(--shm-border-width) solid var(--shm-color-border-default);
+          padding-block-end: var(--shm-space-2);
+          margin-block-end: var(--shm-space-6);
+        }
+
+        .c-shm-section__badge {
+          font-size: var(--shm-font-size-xs);
+          font-weight: var(--shm-font-weight-bold);
+          color: var(--shm-color-text-primary);
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+        }
+
+        .c-shm-section__title {
+          font-size: var(--shm-font-size-2xl);
+          margin-block-start: var(--shm-space-1);
+        }
+
+        .c-shm-card {
+          padding: var(--shm-space-6);
+          background-color: var(--shm-color-bg-surface);
+          border: var(--shm-border-width) solid var(--shm-color-border-default);
+          border-radius: var(--shm-border-radius-lg);
+          margin-block-end: var(--shm-space-6);
+          box-shadow: var(--shm-shadow-sm);
+        }
+
+        .c-shm-card__title {
+          font-size: var(--shm-font-size-xl);
+          margin-block-end: var(--shm-space-3);
+        }
+
+        .c-shm-step {
+          display: flex;
+          gap: var(--shm-space-4);
+          margin-block-end: var(--shm-space-6);
+        }
+
+        .c-shm-step__number {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          inline-size: 2rem;
+          block-size: 2rem;
+          flex-shrink: 0;
+          border-radius: 50%;
+          background-color: var(--shm-color-bg-primary);
+          color: var(--shm-color-text-on-primary);
+          font-weight: var(--shm-font-weight-bold);
+          font-size: var(--shm-font-size-sm);
+        }
+
+        .c-shm-step__content {
+          flex: 1 1 auto;
+        }
+
+        .c-shm-callout {
+          padding: var(--shm-space-4);
+          margin-block-end: var(--shm-space-4);
+          border-inline-start: 4px solid var(--shm-color-border-primary);
+          background-color: var(--shm-color-bg-subtle);
+          border-radius: 0 var(--shm-border-radius-sm) var(--shm-border-radius-sm) 0;
+        }
+
+        .c-shm-callout__title {
+          font-weight: var(--shm-font-weight-bold);
+          margin-block-end: var(--shm-space-1);
+          color: var(--shm-color-text-primary);
+        }
+
+        /* Footer */
+        .c-shm-footer {
+          margin-block-start: auto;
+          padding-block: var(--shm-space-8);
+          background-color: var(--shm-color-bg-surface);
+          border-block-start: var(--shm-border-width) solid var(--shm-color-border-default);
+          text-align: center;
+          font-size: var(--shm-font-size-sm);
+          color: var(--shm-color-text-muted);
+        }
+      }
+
+      @layer utilities {
+        .u-shm-visuallyhidden {
+          position: absolute;
+          inline-size: 1px;
+          block-size: 1px;
+          margin: -1px;
+          padding: 0;
+          overflow: hidden;
+          clip: rect(0, 0, 0, 0);
+          border: 0;
+        }
+
+        .u-shm-text-muted {
+          color: var(--shm-color-text-muted);
+        }
+
+        .u-shm-nowrap {
+          white-space: nowrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="c-shm-header">
+      <div class="c-shm-header__inner">
+        <a class="c-shm-header__brand" href="#hero">
+          <span>Shimmer</span>
+        </a>
+        <nav aria-label="Documentation Categories">
+          <ul class="c-shm-header__nav">
+            <li><a class="c-shm-header__link" href="#tutorial">Tutorial</a></li>
+            <li><a class="c-shm-header__link" href="#how-to">How-to Guides</a></li>
+            <li><a class="c-shm-header__link" href="#reference">Reference</a></li>
+            <li><a class="c-shm-header__link" href="#explanation">Explanation</a></li>
+            <li>
+              <button class="c-shm-theme-toggle js-shm-theme-toggle" type="button" aria-label="Toggle light and dark color scheme">
+                Theme
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <!-- Hero Header -->
+      <section class="c-shm-hero" id="hero">
+        <div class="c-shm-hero__container">
+          <h1 class="c-shm-hero__title">Shimmer Documentation</h1>
+          <p class="c-shm-hero__lead">
+            A lightweight, POSIX-compliant shim and symlink manager designed to link modular package subtrees into standard destination prefixes with cryptographic session integrity.
+          </p>
+          <div class="c-shm-hero__actions">
+            <a class="c-shm-button c-shm-button--primary" href="#tutorial">Start Tutorial</a>
+            <a class="c-shm-button c-shm-button--secondary" href="https://github.com/mcstafford-git/shimmer">GitHub Repository</a>
+          </div>
+
+          <!-- Diataxis Overview Navigation -->
+          <div class="c-shm-quad-grid">
+            <a class="c-shm-quad-card" href="#tutorial">
+              <span class="c-shm-quad-card__tag">Learning by Doing</span>
+              <h2 class="c-shm-quad-card__title">1. Tutorial</h2>
+              <p class="c-shm-quad-card__description">First-time walkthrough: bundle, add your first source tree, and inspect symlinks.</p>
+            </a>
+            <a class="c-shm-quad-card" href="#how-to">
+              <span class="c-shm-quad-card__tag">Practical Tasks</span>
+              <h2 class="c-shm-quad-card__title">2. How-to Guides</h2>
+              <p class="c-shm-quad-card__description">Real-world problem solving: refactor app bundles, manage sources, enable debug telemetry.</p>
+            </a>
+            <a class="c-shm-quad-card" href="#reference">
+              <span class="c-shm-quad-card__tag">Facts &amp; Specs</span>
+              <h2 class="c-shm-quad-card__title">3. Reference</h2>
+              <p class="c-shm-quad-card__description">Command syntax, options, exit codes, environment variables, and file formats.</p>
+            </a>
+            <a class="c-shm-quad-card" href="#explanation">
+              <span class="c-shm-quad-card__tag">Architecture &amp; Design</span>
+              <h2 class="c-shm-quad-card__title">4. Explanation</h2>
+              <p class="c-shm-quad-card__description">In-depth background: collision resolution, session startup speed, and anti-laundering security.</p>
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <div class="c-shm-layout">
+        <!-- 1. TUTORIAL (Learning by doing) -->
+        <section class="c-shm-section" id="tutorial">
+          <header class="c-shm-section__header">
+            <span class="c-shm-section__badge">Tutorial</span>
+            <h2 class="c-shm-section__title">Get Started with Shimmer</h2>
+          </header>
+
+          <p>
+            This tutorial guides you through creating a local package tree, linking it into a sandbox target prefix using Shimmer, and observing relative symlink creation.
+          </p>
+
+          <div class="c-shm-card">
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">1</div>
+              <div class="c-shm-step__content">
+                <h3>Build the Shimmer Executable</h3>
+                <p>Compile the modular library scripts into the standalone POSIX executable:</p>
+                <pre><code>scripts/build.sh</code></pre>
+                <p>You will see: <code>Successfully built .../bin/shimmer</code>.</p>
+              </div>
+            </div>
+
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">2</div>
+              <div class="c-shm-step__content">
+                <h3>Create a Sample Package Repository</h3>
+                <p>Create a directory structure with a command and shell initialization script:</p>
+                <pre><code>mkdir -p /tmp/shm-demo/my-pkg/bin /tmp/shm-demo/my-pkg/profile.d
+echo '#!/bin/sh' > /tmp/shm-demo/my-pkg/bin/hello
+echo 'echo "Hello from Shimmer package!"' >> /tmp/shm-demo/my-pkg/bin/hello
+chmod +x /tmp/shm-demo/my-pkg/bin/hello
+
+echo 'export DEMO_ENV="active"' > /tmp/shm-demo/my-pkg/profile.d/env.sh</code></pre>
+              </div>
+            </div>
+
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">3</div>
+              <div class="c-shm-step__content">
+                <h3>Register and Apply the Source Directory</h3>
+                <p>Register the package root into Shimmer and specify a sandbox target directory:</p>
+                <pre><code>./bin/shimmer --target-dir=/tmp/shm-target dir add /tmp/shm-demo</code></pre>
+                <p>
+                  Notice that Shimmer creates <code>/tmp/shm-target/bin/hello</code> as a relative symlink pointing directly back to your package binary, and creates <code>/tmp/shm-target/profile.d/my-pkg--env.sh</code> with package namespacing.
+                </p>
+              </div>
+            </div>
+
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">4</div>
+              <div class="c-shm-step__content">
+                <h3>Verify Execution and Clean Up</h3>
+                <p>Run the newly linked binary directly from the target prefix:</p>
+                <pre><code>/tmp/shm-target/bin/hello
+# Output: Hello from Shimmer package!
+
+# Clean up sample source
+./bin/shimmer --target-dir=/tmp/shm-target dir rm /tmp/shm-demo
+rm -rf /tmp/shm-demo /tmp/shm-target</code></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. HOW-TO GUIDES (Working to achieve goals) -->
+        <section class="c-shm-section" id="how-to">
+          <header class="c-shm-section__header">
+            <span class="c-shm-section__badge">How-to Guides</span>
+            <h2 class="c-shm-section__title">Practical Solutions</h2>
+          </header>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">How to Refactor Third-Party Tools Without Modifying Upstream</h3>
+            <p>
+              When dealing with vendor app bundles (such as iTerm2 or custom build agents), you cannot rearrange files into standard package subtrees. Use <code>refactor</code> to generate a shadow overlay:
+            </p>
+            <pre><code>shimmer refactor \
+  --as=iterm-utils \
+  --bin=/Applications/iTerm.app/Contents/Resources/utilities \
+  --target-dir="${HOME}/.local"</code></pre>
+            <p>
+              Shimmer creates relative symlinks in <code>${XDG_CONFIG_HOME}/shimmer/refactor/iterm-utils/bin/</code>, writes an entry into <code>sources.list</code>, and reconciles links into <code>~/.local/bin/</code> immediately.
+            </p>
+          </article>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">How to Configure Source Precedence and Ordering</h3>
+            <p>
+              If multiple repositories provide configuration or tools, control load order and naming with <code>sequence</code> and <code>prefix</code>:
+            </p>
+            <pre><code># Corporate packages load first with custom prefix
+shimmer dir add /opt/corp-tools sequence=10 prefix=corp
+
+# Personal overrides load later
+shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
+          </article>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">How to Speed Up Shell Startup with the Manifest Loader</h3>
+            <p>
+              Rather than having your shell loop through directory globbing on every new terminal tab, compile an index and source the self-hosted loader in <code>~/.bashrc</code> or <code>~/.zshrc</code>:
+            </p>
+            <pre><code># In ~/.bashrc or ~/.zshrc:
+. "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+            <div class="c-shm-callout">
+              <div class="c-shm-callout__title">Evaluation Stream Alternative</div>
+              <p>For subshells or non-interactive scripting: <code>eval "$("${HOME}/.local/profile.d/shimmer--load-manifest.sh")"</code></p>
+            </div>
+          </article>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">How to Diagnose Slow Shell Startup Scripts</h3>
+            <p>
+              Measure exact load durations for every individual profile script with microsecond-level telemetry:
+            </p>
+            <pre><code>SHIMMER_DEBUG_MODE=timed . "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+            <p>
+              To inspect <code>$PATH</code> modifications before and after each script runs, attach the delta hook:
+            </p>
+            <pre><code>export SHIMMER_PROFILE_POST_COMMAND="${HOME}/.local/lib/shimmer/debug/path-delta.sh"
+. "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+          </article>
+        </section>
+
+        <!-- 3. REFERENCE (Facts and specifications) -->
+        <section class="c-shm-section" id="reference">
+          <header class="c-shm-section__header">
+            <span class="c-shm-section__badge">Reference</span>
+            <h2 class="c-shm-section__title">Command Syntax &amp; Specifications</h2>
+          </header>
+
+          <div class="c-shm-card">
+            <h3 class="c-shm-card__title">Command-Line Syntax</h3>
+            <p>Strict POSIX syntax: options must precede positional category operands.</p>
+            <pre><code>shimmer [OPTIONS] [CATEGORIES...]</code></pre>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>Option</th>
+                  <th>Default</th>
+                  <th>Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>--mode=&lt;mode&gt;</code></td>
+                  <td><code>apply</code></td>
+                  <td>Operation mode: <code>apply</code>, <code>remove</code>, <code>cksum</code>, <code>list</code>, <code>refactor</code>, or <code>dir</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>--target-dir=&lt;path&gt;</code></td>
+                  <td><code>${HOME}/.local</code></td>
+                  <td>Destination prefix root where symlinks are installed.</td>
+                </tr>
+                <tr>
+                  <td><code>--source-dir=&lt;path&gt;</code></td>
+                  <td>Auto</td>
+                  <td>Package source repository root.</td>
+                </tr>
+                <tr>
+                  <td><code>--state-dir=&lt;path&gt;</code></td>
+                  <td><code>${HOME}/.local/state</code></td>
+                  <td>Directory for runtime locks and PID records.</td>
+                </tr>
+                <tr>
+                  <td><code>--max-cksum=&lt;bytes&gt;</code></td>
+                  <td><code>1048576</code> (1 MiB)</td>
+                  <td>Maximum file size threshold for deep cryptographic verification.</td>
+                </tr>
+                <tr>
+                  <td><code>-a, --as=&lt;name&gt;</code></td>
+                  <td>Auto</td>
+                  <td>Overlay namespace identity for <code>refactor</code> mode.</td>
+                </tr>
+                <tr>
+                  <td><code>-b, --bin=&lt;items&gt;</code></td>
+                  <td>None</td>
+                  <td>Comma-separated files or directories to link into overlay <code>bin/</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>-p, --profile=&lt;items&gt;</code></td>
+                  <td>None</td>
+                  <td>Comma-separated files or directories to link into overlay <code>profile.d/</code>.</td>
+                </tr>
+              </tbody>
+            </table>
+
+            <h3 class="c-shm-card__title">Environment Variables</h3>
+            <table>
+              <thead>
+                <tr>
+                  <th>Variable</th>
+                  <th>Default</th>
+                  <th>Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>SHIMMER_INTEGRITY_MODE</code></td>
+                  <td><code>warn</code></td>
+                  <td>Manifest integrity policy: <code>halt</code>, <code>skip</code>, <code>warn</code>, or <code>auto-update</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>SHIMMER_DEBUG_MODE</code></td>
+                  <td>None</td>
+                  <td>Startup diagnostics: <code>timed</code> (duration log) or <code>paused</code> (interactive pause).</td>
+                </tr>
+                <tr>
+                  <td><code>SHIMMER_MAX_CKSUM</code></td>
+                  <td><code>1048576</code></td>
+                  <td>Threshold above which files record $O(1)$ composite signatures (bypassing checksum read).</td>
+                </tr>
+                <tr>
+                  <td><code>SHIMMER_PROFILE_PRE_COMMAND</code></td>
+                  <td>None</td>
+                  <td>Command hook evaluated in subshell before sourcing each profile script.</td>
+                </tr>
+                <tr>
+                  <td><code>SHIMMER_PROFILE_POST_COMMAND</code></td>
+                  <td>None</td>
+                  <td>Command hook evaluated in subshell after sourcing each profile script.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- 4. EXPLANATION (Understanding concepts) -->
+        <section class="c-shm-section" id="explanation">
+          <header class="c-shm-section__header">
+            <span class="c-shm-section__badge">Explanation</span>
+            <h2 class="c-shm-section__title">Architecture &amp; Design Principles</h2>
+          </header>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">Collision Resolution Philosophy</h3>
+            <p>
+              In multi-package development environments, distinct tools often share common binary names (for example, <code>generate</code> or <code>build</code>). Rather than failing abruptly or allowing whichever package ran last to silently overwrite the other, Shimmer uses deterministic fallback rules:
+            </p>
+            <ul>
+              <li><strong>Unique Binaries</strong>: Installed as unadorned bare links (e.g., <code>bin/tool</code>).</li>
+              <li><strong>Colliding Binaries</strong>: When duplicate command names appear across packages, Shimmer converts <em>all</em> instances to package-prefixed links (<code>pkg1--tool</code> and <code>pkg2--tool</code>) and emits a warning to <code>stderr</code>.</li>
+              <li><strong>External Files</strong>: Pre-existing files or foreign symlinks in the destination are never modified or deleted; incoming package commands gracefully fall back to namespaced prefixes.</li>
+              <li><strong>Profile Scripts</strong>: Always prefixed (<code>pkg--script.sh</code>) to prevent collision in shell startup.</li>
+            </ul>
+          </article>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">O(1) Large Binary Bypass and Session Sourcing</h3>
+            <p>
+              Traditional shell environments parse glob expressions and stat hundreds of filesystem entries on every subshell launch. Shimmer pre-compiles a static manifest file (<code>manifest.tsv</code>).
+            </p>
+            <p>
+              To keep session initialization imperceptible even when managing multi-gigabyte binaries, Shimmer uses size-thresholded signatures (<code>mtime:size:[checksum]</code>). Files under 1 MiB receive full checksum validation, while large binaries are validated via metadata checks in $O(1)$ time, eliminating disk thrashing.
+            </p>
+          </article>
+
+          <article class="c-shm-card">
+            <h3 class="c-shm-card__title">Anti-Laundering Security Gate</h3>
+            <p>
+              If a compromised dependency or unauthorized background script runs in the background, it could attempt to manipulate scripts and trigger an automated checksum update to conceal tampering.
+            </p>
+            <p>
+              Shimmer strictly gates the <code>auto-update</code> integrity mode to interactive terminal sessions (<code>-t 0 &amp;&amp; -t 1</code>) or authenticated continuous integration runners (<code>SHIMMER_CI=1</code>). In non-interactive contexts such as cron jobs, IDE language servers, or background daemon processes, <code>auto-update</code> automatically degrades to <code>warn</code>, preventing silent checksum laundering.
+            </p>
+          </article>
+        </section>
+      </div>
+    </main>
+
+    <footer class="c-shm-footer">
+      <p>Shimmer — POSIX Shim and Symlink Manager. Documentation structured following Diataxis.</p>
+    </footer>
+
+    <script>
+      (function () {
+        'use strict';
+        var themeToggle = document.querySelector('.js-shm-theme-toggle');
+        if (!themeToggle) return;
+
+        var html = document.documentElement;
+        var currentTheme = localStorage.getItem('shimmer-theme') || 'auto';
+
+        if (currentTheme !== 'auto') {
+          html.setAttribute('data-theme', currentTheme);
+        }
+
+        themeToggle.addEventListener('click', function () {
+          var active = html.getAttribute('data-theme') || 'auto';
+          var next = active === 'dark' ? 'light' : 'dark';
+          html.setAttribute('data-theme', next);
+          localStorage.setItem('shimmer-theme', next);
+        });
+      })();
+    </script>
+  </body>
+</html>

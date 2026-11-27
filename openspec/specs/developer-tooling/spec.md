@@ -98,15 +98,77 @@ including `README.md` and OpenSpec artifacts under `openspec/`, verified by
 
 ### Requirement: Composite CI Verification Task
 
-The project configuration SHALL define a composite `ci` task in `.mise.toml`
-that runs ShellCheck linting, shfmt format verification, markdown linting, the
-Bats test suite, and strict OpenSpec validation.
+The project configuration SHALL define composite verification tasks in `.mise.toml`:
+`ci` for local linting, formatting, Bats testing, and OpenSpec validation; `ci::docker`
+for containerized multi-shell matrix validation; and `ci:all` combining static checks
+and multi-shell container verification.
 
 #### Scenario: Running local CI verification
 
 - **WHEN** a contributor executes `mise run ci`
 - **THEN** all verification checks run sequentially and must all pass for the
   command to succeed
+
+#### Scenario: Running full verification including container matrix
+
+- **WHEN** a contributor executes `mise run ci:all`
+- **THEN** `ci` runs followed immediately by `ci::docker`, requiring both to pass
+
+### Requirement: Multi-Shell Container Matrix Verification
+
+The project SHALL provide a containerized multi-shell verification task `ci::docker`
+using `alganet/shell-versions:all` and static `mise` to execute Bats tests across POSIX
+shells built via `Dockerfile.ci` (symlinked as `Dockerfile`). The task SHALL support
+config-driven reference comparison and shell pattern filtering overridable via
+environment variables and CLI arguments.
+
+#### Scenario: Running default multi-shell verification
+
+- **WHEN** `mise run ci::docker` is executed
+- **THEN** the test container builds and executes Bats across shells matching `SHIMMER_SHELL_MATCH`, comparing TAP outputs against `SHIMMER_SHELL_COMPARE`
+
+#### Scenario: Executing multi-shell matrix via concurrent shards
+
+- **WHEN** `mise run ci::docker` is executed
+- **THEN** it executes across 4 concurrent subtask shards (`bash`, `dash`, `ksh`, `yash`) honoring `MISE_JOBS`
+
+#### Scenario: Building container via symlinked Dockerfile
+
+- **WHEN** Docker builds the test image via `Dockerfile` or `Dockerfile.ci`
+- **THEN** the image builds successfully with static mise and pre-cached Bats
+
+#### Scenario: Overriding shell matching pattern via CLI argument
+
+- **WHEN** `mise run ci::docker -- --match "bash*"` is executed
+- **THEN** only shells matching `bash*` are evaluated against the reference shell
+
+#### Scenario: Overriding reference comparison shell via environment variable
+
+- **WHEN** `SHIMMER_SHELL_COMPARE=/opt/bash_5.3/bin/bash mise run ci::docker` is executed
+- **THEN** `/opt/bash_5.3/bin/bash` is used as the reference shell for output comparisons
+
+### Requirement: Runner Environment Profiling
+
+The test infrastructure SHALL include a runner environment profiling script
+(`scripts/describe-runner.sh`) executed before test execution. It SHALL output a
+standardized profile detailing execution origin (local vs. GitHub Actions), host and
+container architectures, CPU emulation status, kernel version, cgroup version, available
+CPUs and memory, user ID, umask, workspace mount permissions, and detected shell count.
+
+#### Scenario: Profiling local workstation environment
+
+- **WHEN** `scripts/describe-runner.sh` is executed on a local workstation
+- **THEN** it outputs a normalized profile displaying local workstation origin and container runtime details
+
+#### Scenario: Profiling GitHub Actions runner environment
+
+- **WHEN** `scripts/describe-runner.sh` is executed within GitHub Actions
+- **THEN** it detects `GITHUB_ACTIONS` and outputs the runner identity alongside system diagnostics
+
+#### Scenario: Emulation detection on architecture mismatch
+
+- **WHEN** container architecture differs from host architecture
+- **THEN** the profile explicitly flags active CPU emulation in the diagnostic output
 
 ### Requirement: Contributor Workflow Documentation
 
@@ -145,11 +207,8 @@ installing tools via `jdx/mise-action` and executing `mise run ci`.
 
 ### Requirement: Modular Executable Bundling Build Task
 
-The project configuration SHALL define a `build` task in `.mise.toml` that compiles
-getoptions option parsers and bundles modular library files from `lib/` into the
-standalone executable `bin/shimmer`.
+The project configuration SHALL define a `build` task in `.mise.toml` that compiles getoptions option parsers and bundles modular library files from `lib/` (including `lib/main.sh`) into the standalone executable `bin/shimmer`.
 
 #### Scenario: Building standalone shimmer executable
-
 - **WHEN** a contributor executes `mise run build`
 - **THEN** option parsers are embedded and library modules are concatenated into a standalone executable at `bin/shimmer` with executable permissions
