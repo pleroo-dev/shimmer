@@ -76,8 +76,8 @@ fi
 _shimmer_mode="${SHIMMER_INTEGRITY_MODE:-warn}"
 _shimmer_raw_debug="${SHIMMER_DEBUG_MODE:-}"
 case "${_shimmer_raw_debug}" in
-  timed | time) _shimmer_debug="timed" ;;
-  paused | pause | stutter) _shimmer_debug="paused" ;;
+  timed) _shimmer_debug="timed" ;;
+  paused) _shimmer_debug="paused" ;;
   *) _shimmer_debug="${_shimmer_raw_debug}" ;;
 esac
 unset _shimmer_raw_debug
@@ -186,6 +186,7 @@ fi
 
 # Sourcing queue for verified scripts
 _shimmer_queue=""
+_shimmer_seen_targets=""
 
 if test -f "${_shimmer_manifest_file}"; then
   while IFS='	' read -r _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel <&3; do
@@ -249,7 +250,7 @@ if test -f "${_shimmer_manifest_file}"; then
         unset _shimmer_mode _shimmer_debug _shimmer_max_cksum _shimmer_can_update _shimmer_has_hires
         unset _shimmer_stat_flag _shimmer_stat_fmt
         unset _shimmer_mismatches _shimmer_updated _shimmer_skipped _shimmer_updated_manifest _shimmer_manifest_changed
-        unset _shimmer_eval_mode _shimmer_queue _shimmer_is_sourced _shimmer_arg
+        unset _shimmer_eval_mode _shimmer_queue _shimmer_seen_targets _shimmer_is_sourced _shimmer_arg
         unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
         unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
         unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck
@@ -287,16 +288,25 @@ fi
 
 # Sort verified profile scripts using sort -Vf on link_path (_shimmer_rel)
 if test -n "${_shimmer_queue}"; then
-  # Check if sort supports -V
-  _shimmer_sort_args="-Vf"
-  if ! printf 'a\n' | sort -V >/dev/null 2>&1; then
-    _shimmer_sort_args="-f"
+  if printf 'a\n' | sort -V >/dev/null 2>&1; then
+    _shimmer_sorted_queue="$(printf '%s' "${_shimmer_queue}" | sort -Vf -t'	' -k1,1)"
+  else
+    _shimmer_sorted_queue="$(printf '%s' "${_shimmer_queue}" | sort -f -t'	' -k1,1)"
   fi
-
-  _shimmer_sorted_queue="$(printf '%s' "${_shimmer_queue}" | sort ${_shimmer_sort_args} -k1,1)"
 
   while IFS='	' read -r _shimmer_rel _shimmer_target _shimmer_display_cksum; do
     test -n "${_shimmer_rel}" || continue
+    case "
+${_shimmer_seen_targets}
+" in
+      *"
+${_shimmer_target}
+"*)
+        continue
+        ;;
+    esac
+    _shimmer_seen_targets="${_shimmer_seen_targets}${_shimmer_target}
+"
 
     if test "${_shimmer_eval_mode}" -eq 1; then
       # Output in eval stream mode
@@ -349,6 +359,7 @@ if test -n "${_shimmer_queue}"; then
           case "${_shimmer_paused_resp}" in
             "" | [Yy] | [Yy][Ee][Ss]) ;;
             *)
+              unset _shimmer_seen_targets
               unset -f _shimmer_now _shimmer_diff
               return 1 2>/dev/null || exit 1
               ;;
@@ -420,9 +431,9 @@ fi
 if test -n "${_shimmer_updated}"; then
   printf 'shimmer: Integrity mismatch detected and updated:\n%b' "${_shimmer_updated}" >&2
 elif test -n "${_shimmer_skipped}"; then
-  printf 'shimmer: Integrity mismatch detected; skipped loading:\n%bRun `shimmer --mode=cksum` or investigate source changes.\n' "${_shimmer_skipped}" >&2
+  printf 'shimmer: Integrity mismatch detected; skipped loading:\n%bRun `shimmer cksum` or investigate source changes.\n' "${_shimmer_skipped}" >&2
 elif test -n "${_shimmer_mismatches}"; then
-  printf 'shimmer: Integrity mismatch detected:\n%bPotential need for research or re-cksumming (run `shimmer --mode=cksum`).\n' "${_shimmer_mismatches}" >&2
+  printf 'shimmer: Integrity mismatch detected:\n%bPotential need for research or re-checksumming (run `shimmer cksum`).\n' "${_shimmer_mismatches}" >&2
 fi
 
 # Clean session teardown
@@ -431,7 +442,7 @@ unset _shimmer_mode _shimmer_debug _shimmer_max_cksum _shimmer_can_update _shimm
 unset _shimmer_stat_flag _shimmer_stat_fmt
 unset _shimmer_mismatches _shimmer_updated _shimmer_skipped _shimmer_updated_manifest _shimmer_manifest_changed
 unset _shimmer_t_cksum_start _shimmer_t_cksum_end _shimmer_t_load_sum _shimmer_cksum_dur _shimmer_load_dur _shimmer_total_ns _shimmer_total_dur
-unset _shimmer_eval_mode _shimmer_queue _shimmer_is_sourced _shimmer_arg _shimmer_sorted_queue _shimmer_sort_args _shimmer_bname _shimmer_pre_hook_path _shimmer_target_status
+unset _shimmer_eval_mode _shimmer_queue _shimmer_seen_targets _shimmer_is_sourced _shimmer_arg _shimmer_sorted_queue _shimmer_sort_args _shimmer_bname _shimmer_pre_hook_path _shimmer_target_status
 unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
 unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
 unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck

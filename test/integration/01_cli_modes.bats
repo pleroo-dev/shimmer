@@ -16,8 +16,10 @@ teardown() {
 
   run ./bin/shimmer
   [ "$status" -eq 0 ]
+  expected_pfx="${TEST_DIR##*/}-sandbox"
   [ -L "${TEST_DIR}/target/bin/foo-thang" ]
-  [ -L "${TEST_DIR}/target/profile.d/foo--some.lib" ]
+  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
   [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
   [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum" ]
 }

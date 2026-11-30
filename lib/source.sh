@@ -9,6 +9,25 @@
 SOURCE__CONFIG_FILE=""
 SOURCE__ACTIVE_SOURCES=""
 
+# @description Computes default <parent>-<source_basename> prefix from a canonical path.
+# @arg $1 string Canonical directory path
+# @return 0 on success, emits default prefix to stdout
+source__default_prefix() {
+  _dp_path="${1%/}"
+  _dp_base="${_dp_path##*/}"
+  _dp_parent="${_dp_path%/*}"
+  if test "${_dp_parent}" = "${_dp_path}"; then
+    _dp_parent=""
+  fi
+  _dp_parent_base="${_dp_parent##*/}"
+  if test -n "${_dp_parent_base}"; then
+    printf '%s-%s\n' "${_dp_parent_base}" "${_dp_base}"
+  else
+    printf '%s\n' "${_dp_base:--}"
+  fi
+  return 0
+}
+
 # @description Resolves the active sources.list file path.
 # @arg $1 string Optional state directory override
 # @return 0 on success, emits resolved path to stdout
@@ -57,7 +76,7 @@ source__read() {
       esac
       if test -d "${_p}"; then
         _canon="$(realpath "${_p}" 2>/dev/null || printf '%s' "${_p}")"
-        _pfx="${_canon##*/}"
+        _pfx="$(source__default_prefix "${_canon}")"
         SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_canon}	50	${_pfx}	0
 "
       else
@@ -160,7 +179,12 @@ source__read() {
         esac
         if test -d "${_s_path}"; then
           _s_canon="$(realpath "${_s_path}" 2>/dev/null || printf '%s' "${_s_path}")"
-          _pfx_token="${_s_pfx:--}"
+          if test "${_s_custom}" = "1" && test -n "${_s_pfx}"; then
+            _pfx_token="${_s_pfx}"
+          else
+            _pfx_token="$(source__default_prefix "${_s_canon}")"
+            _s_custom=0
+          fi
           SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_s_canon}	${_s_seq}	${_pfx_token}	${_s_custom}
 "
         else

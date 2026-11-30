@@ -4,9 +4,10 @@ set -eu
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 OUTPUT_DIR="${REPO_ROOT}/bin"
 OUTPUT_BIN="${OUTPUT_DIR}/shimmer"
-TMP_BIN="${OUTPUT_BIN}.tmp.$$"
 
 mkdir -p "${OUTPUT_DIR}"
+TMP_BIN="$(mktemp "${OUTPUT_DIR}/.shimmer.tmp.XXXXXX")"
+trap 'rm -f "${TMP_BIN}"' EXIT INT TERM HUP
 
 cat <<'HEADER_EOF' >"${TMP_BIN}"
 #!/usr/bin/env sh
@@ -39,6 +40,6 @@ if command -v shfmt >/dev/null 2>&1; then
   shfmt -ln posix -i 2 -ci -w "${TMP_BIN}"
 fi
 
-chmod +x "${TMP_BIN}"
+chmod 0755 "${TMP_BIN}"
 mv -f "${TMP_BIN}" "${OUTPUT_BIN}"
 printf 'Successfully built %s\n' "${OUTPUT_BIN}"

@@ -207,3 +207,43 @@ EOF
   run grep "my_tools" "${sources_file}"
   [ "$status" -ne 0 ]
 }
+
+@test "source__default_prefix derives parent-basename and falls back at root" {
+  run source__default_prefix "/Users/mark/work-tools"
+  [ "$status" -eq 0 ]
+  [ "$output" = "mark-work-tools" ]
+
+  run source__default_prefix "/opt"
+  [ "$status" -eq 0 ]
+  [ "$output" = "opt" ]
+}
+
+@test "source__read defaults omitted prefix to parent-basename across declarative, legacy, and root-child paths" {
+  sources_file="${TEST_DIR}/sources.list"
+  work_dir="${TEST_DIR}/work-tools"
+  custom_dir="${TEST_DIR}/custom-tools"
+  mkdir -p "${work_dir}" "${custom_dir}"
+
+  canon_work="$(realpath "${work_dir}")"
+  parent_base="${canon_work%/*}"
+  parent_base="${parent_base##*/}"
+  expected_default_pfx="${parent_base}-work-tools"
+
+  cat <<EOF >"${sources_file}"
+[sources]
+path=${work_dir}
+path=${custom_dir} as=my-custom
+path=/usr
+EOF
+
+  source__read "${sources_file}"
+  [[ "${SOURCE__ACTIVE_SOURCES}" == *"${canon_work}	50	${expected_default_pfx}	0"* ]]
+  [[ "${SOURCE__ACTIVE_SOURCES}" == *"$(realpath "${custom_dir}")	50	my-custom	1"* ]]
+  [[ "${SOURCE__ACTIVE_SOURCES}" == *"/usr	50	usr	0"* ]]
+
+  # Legacy flat file also uses parent-basename with custom flag 0
+  flat_file="${TEST_DIR}/flat_sources.list"
+  printf '%s\n' "${work_dir}" >"${flat_file}"
+  source__read "${flat_file}"
+  [[ "${SOURCE__ACTIVE_SOURCES}" == *"${canon_work}	50	${expected_default_pfx}	0"* ]]
+}

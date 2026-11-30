@@ -12,7 +12,7 @@ pointing to files under category directories such as `bin` and `profile.d`.
 Package sources are resolved from `${XDG_CONFIG_HOME:-~/.config}/shimmer/sources.list`
 (or fallback `${XDG_STATE_HOME:-~/.local/state}/shimmer/sources.list`). Multiple
 source repositories can be registered, each with configurable sequence numbers and
-optional namespace prefixes.
+namespace prefixes (defaulting to `<parent>-<source_basename>` when omitted).
 
 ## Source Directory Management
 
@@ -37,19 +37,33 @@ In `sources.list`, declarative `[sources]` entries configure persistent package 
 
 ```ini
 [sources]
+path=~/dotfiles
 path=~/my-tools sequence=10 prefix=tools
 path=/opt/corp-tools sequence=20 as=corp
 ```
+
+When `prefix=` (or `as=`) is omitted, Shimmer derives `<parent>-<source_basename>` from
+the canonical `realpath` of the source directory (falling back to `<source_basename>`
+when the parent directory is `/`).
 
 ## Linking & Collision Rules
 
 ### Category Namespacing
 
-- **`profile.d/`**: Links are always created with a package prefix
-  (`${pkg}--${basename}`) to ensure that shell initialization scripts from
-  different packages do not collide.
+- **`profile.d/`**: Links are created using the containment format
+  `${padded_seq}--${prefix}--${pkg}--${basename}`, where `${padded_seq}` is
+  zero-padded to match the widest configured sequence (minimum 2 digits, e.g. `50`,
+  widening to 3+ digits when any active sequence is `>= 100`) and `${prefix}` is
+  the source's `prefix=`/`as=` value or `<parent>-<source_basename>` default.
+  Root-level `profile.d/` files without a `<pkg>` subdirectory omit `${pkg}`
+  (`${padded_seq}--${prefix}--${basename}`), and `load-manifest.sh` is always
+  linked as `shimmer--load-manifest.sh`.
 - **`bin/`**:
-  - Unique commands across packages are linked as bare `${basename}`.
+  - Unique commands across packages are linked as bare `${basename}` when no
+    explicit `prefix=`/`as=` override is configured on the source.
+  - When `prefix=` or `as=` is explicitly set on a source, links are namespaced
+    as `${prefix}--${pkg}--${basename}` (or `${prefix}--${basename}` for root
+    overlays).
   - If a duplicate command name is provided by multiple packages, `shimmer`
     falls back to creating namespaced links (`${pkg}--${basename}`) for all
     instances and issues a conflict warning to `stderr`.
@@ -107,7 +121,7 @@ Features:
 - **Directory Expansion**: Passing a directory directly to `--bin` or `--profile` expands all contained regular files.
 - **Inline Renaming**: Using `FILE:alias` syntax links the command under the custom alias name.
 - **Pure Relative Symlinks**: Links within the overlay use POSIX relative symlinks computed via `link__make_relative` (no non-standard `ln -r`).
-- **Automatic Registration**: The overlay is committed to `sources.list` (`path=... as=<as>`) and reconciled immediately.
+- **Automatic Registration**: The overlay is committed to `sources.list` (`path=... as=<as>`) and reconciled immediately (linking binaries as `<as>--<cmd>` and profile scripts as `<padded_seq>--<as>--<script>`).
 
 ### Environment Variables
 

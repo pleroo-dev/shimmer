@@ -51,9 +51,10 @@ teardown() {
   run bash -c "export SHIMMER_PROFILE_PRE_COMMAND='${SHIMMER_PROFILE_PRE_COMMAND}'; export SHIMMER_PROFILE_POST_COMMAND='${SHIMMER_PROFILE_POST_COMMAND}'; source '${SANDBOX}/profile.d/load-manifest.sh'"
   [ "$status" -eq 0 ]
 
+  expected_pfx="${TEST_DIR##*/}-sandbox"
   [ -f "${hook_log}" ]
-  grep -q "PRE:foo--some.lib:" "${hook_log}"
-  grep -q "POST:foo--some.lib:0" "${hook_log}"
+  grep -Fq "PRE:50--${expected_pfx}--foo--some.lib:" "${hook_log}"
+  grep -Fq "POST:50--${expected_pfx}--foo--some.lib:0" "${hook_log}"
 }
 
 @test "load-manifest unsets internal functions and scratch variables after run" {

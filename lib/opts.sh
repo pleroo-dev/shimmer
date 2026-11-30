@@ -62,30 +62,30 @@ Session Manifest & Shell Startup:
     ${SHIMMER_MANIFEST_DIR:-<state-dir>/shimmer}/manifest.tsv
 
 Session Integrity Modes (Env: SHIMMER_INTEGRITY_MODE):
-  halt                 Abort session sourcing immediately on any cksum mismatch.
-  skip                 Skip loading modified scripts; load verified scripts.
-  warn                 Load scripts anyway and display warning summary (default).
-  auto-update          Re-cksum modified files and update manifest.tsv on load.
-                       (Requires interactive TTY or SHIMMER_CI=1; otherwise
-                        degrades to 'warn' to prevent silent cksum laundering)
+  halt         Abort session sourcing immediately on any cksum mismatch.
+  skip         Skip loading modified scripts; load verified scripts.
+  warn         Load scripts anyway and display warning summary (default).
+  auto-update  Re-cksum modified files and update manifest.tsv on load.
+               (Requires interactive TTY or SHIMMER_CI=1; otherwise
+               degrades to 'warn' to prevent silent cksum laundering)
 
 Startup Debugging & Profiling (Env: SHIMMER_DEBUG_MODE):
-  timed                Print single-line timing telemetry for each sourced script:
-                         [<elapsed>] [<abbrev_cksum>] <relative_path>
-                       followed by an overall summary:
-                         [<cksum> cksum] [<load> load] [<total> total]
-  paused               Interactive step-debugger: prints timing telemetry and
-                       prompts 'continue paused? [Y] ' before loading each
-                       script. Press [Enter] or 'y' to continue, or any other
-                       key to cancel. (Legacy aliases 'time' and 'stutter' accepted)
+  timed     Print single-line timing telemetry for each sourced script:
+              [<elapsed>] [<abbrev_cksum>] <relative_path>
+            followed by an overall summary:
+              [<cksum_elapsed> cksum] [<load_elapsed load] [<total_elapsed> total]
+  paused    Interactive step-debugger: prints timing telemetry and
+            prompts 'continue paused? [Y] ' before loading each
+            script. Press [Enter] or 'Y' to continue, or any other
+            key to cancel.
 
 Examples:
-  shimmer                          # Apply default categories (bin lib profile.d)
-  shimmer bin                      # Apply only bin category
-  shimmer --mode=remove            # Remove all links owned by this repository
-  shimmer --mode=remove bin        # Remove only bin links
-  shimmer --mode=cksum             # Recompile manifest.tsv without modifying links
-  shimmer --target-dir=/opt/tools  # Link into custom target prefix
+  shimmer                         # Apply default categories (bin lib profile.d)
+  shimmer bin                     # Apply only bin category
+  shimmer remove                  # Remove all links owned by this repository
+  shimmer remove bin              # Remove only bin links
+  shimmer cksum                   # Recompile manifest.tsv without modifying links
+  shimmer --target-dir=/opt/tools # Link into custom target prefix
 HELP_EOF
 }
 

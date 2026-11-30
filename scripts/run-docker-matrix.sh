@@ -56,7 +56,7 @@ if test -n "${FAMILY}"; then
     --env RUNNER_NAME="${RUNNER_NAME:-}" \
     --env MISE_YES=1 \
     --volume "${PWD}:/workspace" -w /workspace "${IMAGE_TAG}" \
-    /usr/local/bin/mise run test "${FAMILY}"
+    /usr/local/bin/mise run --skip-deps test "${FAMILY}"
 else
   docker run --rm \
     --env SHIMMER_HOST_ARCH="$(uname -m)" \
@@ -67,5 +67,5 @@ else
     --compare "${COMPARE_SHELL}" \
     --match "${MATCH_PATTERN}" \
     -- \
-    -c 'export SHIMMER_TEST_SHELL="$0" && mise run test'
+    -c 'export SHIMMER_TEST_SHELL="$0" && mise run --skip-deps test'
 fi

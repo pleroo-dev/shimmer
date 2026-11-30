@@ -28,8 +28,9 @@ teardown() {
   grep -q "${extra_src}" "${sources_file}"
 
   # Verify link was applied
+  expected_pfx="${TEST_DIR##*/}-extra_pkgs"
   [ -L "${TEST_DIR}/target/bin/tool1-bin" ]
-  [ -L "${TEST_DIR}/target/profile.d/tool1--tool1.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--tool1--tool1.sh" ]
 }
 
 @test "shimmer dir add and rm preserve paths with spaces" {
@@ -59,14 +60,20 @@ teardown() {
   export TARGET_DIR="${TEST_DIR}/target"
 
   work_src="${TEST_DIR}/work_pkgs"
-  mkdir -p "${work_src}/worktool/bin"
-  touch "${work_src}/worktool/bin/mycmd"
+  mkdir -p "${work_src}/worktool/bin" "${work_src}/worktool/profile.d"
+  touch "${work_src}/worktool/bin/mycmd" "${work_src}/worktool/profile.d/env.sh"
+
+  # Pre-create legacy unsequenced symlink to verify upgrade pruning
+  mkdir -p "${TEST_DIR}/target/profile.d"
+  ln -s "../../work_pkgs/worktool/profile.d/env.sh" "${TEST_DIR}/target/profile.d/worktool--env.sh"
 
   run ./bin/shimmer dir add "${work_src}" sequence=10 prefix=corp
   [ "$status" -eq 0 ]
 
-  # Verify prefixed symlink
+  # Verify prefixed symlinks and pruned legacy symlink
   [ -L "${TEST_DIR}/target/bin/corp--worktool--mycmd" ]
+  [ -L "${TEST_DIR}/target/profile.d/10--corp--worktool--env.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/worktool--env.sh" ]
 }
 
 @test "shimmer dir rm removes entry and prunes orphaned links" {

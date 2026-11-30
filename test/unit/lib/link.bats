@@ -26,12 +26,14 @@ teardown() {
   run link__apply "${SANDBOX}" "${TEST_DIR}/target" "bin profile.d"
   [ "$status" -eq 0 ]
 
-  # Unique binary foo-thang should link as bare name
+  expected_pfx="${TEST_DIR##*/}-sandbox"
+  # Unique binary foo-thang should link as bare name under default prefix
   [ -L "${TEST_DIR}/target/bin/foo-thang" ]
-  # profile.d files always link as namespaced
-  [ -L "${TEST_DIR}/target/profile.d/foo--some.lib" ]
-  [ -L "${TEST_DIR}/target/profile.d/bar--some.lib" ]
-  [ -L "${TEST_DIR}/target/profile.d/zee--some.lib" ]
+  # profile.d files link as {padded_seq}--{prefix}--{pkg}--{basename}, with load-manifest.sh exempt
+  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--bar--some.lib" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--zee--some.lib" ]
 }
 
 @test "link__apply falls back to namespaced links on binary collision" {
@@ -69,9 +71,10 @@ teardown() {
   run link__remove "${SANDBOX}" "${TEST_DIR}/target" "bin profile.d"
   [ "$status" -eq 0 ]
 
+  expected_pfx="${TEST_DIR##*/}-sandbox"
   # Owned links removed
   [ ! -e "${TEST_DIR}/target/bin/foo-thang" ]
-  [ ! -e "${TEST_DIR}/target/profile.d/foo--some.lib" ]
+  [ ! -e "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
   # External unmanaged file preserved
   [ -f "${TEST_DIR}/target/bin/unmanaged" ]
 }
@@ -79,10 +82,113 @@ teardown() {
 @test "link__list emits configured sources with inline package directory names" {
   run link__list "${SANDBOX}" "bin profile.d"
   [ "$status" -eq 0 ]
-  [[ "$output" =~ "${SANDBOX} (sequence=50, prefix=-, packages=" ]]
+  expected_pfx="${TEST_DIR##*/}-sandbox"
+  [[ "$output" == *"${SANDBOX} (sequence=50, prefix=${expected_pfx}, packages="* ]]
   [[ "$output" =~ "bar" ]]
   [[ "$output" =~ "foo" ]]
   [[ "$output" =~ "zee" ]]
   [[ ! "$output" =~ "_ignore_dir" ]]
   [[ ! "$output" =~ ".hidden_pkg" ]]
+}
+
+@test "link__apply formats 2-digit and 3-digit padded sequences and prunes widened links" {
+  source "${REPO_ROOT}/lib/source.sh"
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+
+  src_early="${TEST_DIR}/src_early"
+  src_mid="${TEST_DIR}/src_mid"
+  src_late="${TEST_DIR}/src_late"
+  mkdir -p "${src_early}/pkgA/profile.d" "${src_mid}/pkgB/profile.d" "${src_late}/pkgC/profile.d"
+  touch "${src_early}/pkgA/profile.d/env.sh" "${src_mid}/pkgB/profile.d/env.sh" "${src_late}/pkgC/profile.d/env.sh"
+
+  cat <<EOF >"${sources_file}"
+[sources]
+path=${src_early} sequence=5 prefix=early
+path=${src_mid} sequence=50
+EOF
+
+  mid_pfx="${TEST_DIR##*/}-src_mid"
+  run link__apply "" "${TEST_DIR}/target" "profile.d"
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/profile.d/05--early--pkgA--env.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/50--${mid_pfx}--pkgB--env.sh" ]
+
+  # Add sequence=120 -> widens padding to 3 digits and prunes 2-digit links
+  printf 'path=%s sequence=120 as=late\n' "${src_late}" >>"${sources_file}"
+  run link__apply "" "${TEST_DIR}/target" "profile.d"
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/target/profile.d/005--early--pkgA--env.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/050--${mid_pfx}--pkgB--env.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/120--late--pkgC--env.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/05--early--pkgA--env.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/50--${mid_pfx}--pkgB--env.sh" ]
+}
+
+@test "link__apply omits redundant package for root-level profile.d and exempts load-manifest.sh" {
+  source "${REPO_ROOT}/lib/source.sh"
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+
+  overlay_dir="${TEST_DIR}/iterm-utils"
+  same_name_root="${TEST_DIR}/myroot"
+  mkdir -p "${overlay_dir}/profile.d" "${overlay_dir}/bin" "${same_name_root}/myroot/profile.d" "${same_name_root}/bin"
+  touch "${overlay_dir}/profile.d/iterm2.sh" "${overlay_dir}/profile.d/load-manifest.sh" "${overlay_dir}/bin/imgcat"
+  touch "${same_name_root}/myroot/profile.d/sub.sh" "${same_name_root}/bin/barecmd"
+
+  cat <<EOF >"${sources_file}"
+[sources]
+path=${overlay_dir} sequence=20 as=iterm-utils
+path=${same_name_root} sequence=50
+EOF
+
+  root_pfx="${TEST_DIR##*/}-myroot"
+  run link__apply "" "${TEST_DIR}/target" "bin profile.d"
+  [ "$status" -eq 0 ]
+
+  # Root-level profile.d omits package; load-manifest.sh is exempt
+  [ -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm2.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm-utils--iterm2.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+
+  # Sub-package sharing root basename still retains its package segment
+  [ -L "${TEST_DIR}/target/profile.d/50--${root_pfx}--myroot--sub.sh" ]
+
+  # Explicit as= prefixes bin, whereas default prefix leaves unique bin bare
+  [ -L "${TEST_DIR}/target/bin/iterm-utils--imgcat" ]
+  [ -L "${TEST_DIR}/target/bin/barecmd" ]
+}
+
+@test "link__apply prunes superseded symlink names on upgrade or sequence and prefix updates" {
+  source "${REPO_ROOT}/lib/source.sh"
+  sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer" "${TEST_DIR}/target/profile.d"
+
+  src_dir="${TEST_DIR}/work"
+  mkdir -p "${src_dir}/git/profile.d"
+  touch "${src_dir}/git/profile.d/aliases.sh"
+
+  # Simulate legacy unsequenced symlink pointing to same target file
+  ln -s "../../work/git/profile.d/aliases.sh" "${TEST_DIR}/target/profile.d/git--aliases.sh"
+
+  cat <<EOF >"${sources_file}"
+[sources]
+path=${src_dir} sequence=10 prefix=oldpfx
+EOF
+
+  run link__apply "" "${TEST_DIR}/target" "profile.d"
+  [ "$status" -eq 0 ]
+  [ ! -L "${TEST_DIR}/target/profile.d/git--aliases.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/10--oldpfx--git--aliases.sh" ]
+
+  # Update sequence from 10 -> 80 and prefix from oldpfx -> newpfx
+  cat <<EOF >"${sources_file}"
+[sources]
+path=${src_dir} sequence=80 prefix=newpfx
+EOF
+
+  run link__apply "" "${TEST_DIR}/target" "profile.d"
+  [ "$status" -eq 0 ]
+  [ ! -L "${TEST_DIR}/target/profile.d/10--oldpfx--git--aliases.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/80--newpfx--git--aliases.sh" ]
 }

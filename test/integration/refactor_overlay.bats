@@ -59,9 +59,10 @@ EOF
   [ -f "${target_bin}" ]
   [ "$("${target_bin}")" = "imgcat" ]
 
-  local target_profile="${TARGET_DIR}/profile.d/iterm-utils--iterm2.sh"
+  local target_profile="${TARGET_DIR}/profile.d/50--iterm-utils--iterm2.sh"
   [ -L "${target_profile}" ]
   [ -f "${target_profile}" ]
+  grep -Fq "profile.d/50--iterm-utils--iterm2.sh" "${STATE_DIR}/shimmer/manifest.tsv"
 }
 
 @test "refactor supports direct directory expansion and inline command renaming" {

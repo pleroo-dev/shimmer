@@ -55,8 +55,70 @@ teardown() {
   [ "$status" -ne 0 ]
 
   # Verify foo-thang and profile.d scripts are recorded
+  expected_pfx="${TEST_DIR##*/}-sandbox"
   run grep "bin/foo-thang" "${manifest_dir}/manifest.tsv"
   [ "$status" -eq 0 ]
-  run grep "profile.d/foo--some.lib" "${manifest_dir}/manifest.tsv"
+  run grep "profile.d/50--${expected_pfx}--foo--some.lib" "${manifest_dir}/manifest.tsv"
   [ "$status" -eq 0 ]
+}
+
+@test "manifest__compile sorts profile.d via sort -Vf and skips and warns on duplicate real_path targets" {
+  link__apply "${SANDBOX}" "${TEST_DIR}/target" "profile.d"
+  expected_pfx="${TEST_DIR##*/}-sandbox"
+
+  # Add an earlier symlink (2--...) and a legacy unnumbered symlink (foo--some.lib) to the same target
+  ln -s "../../sandbox/foo/profile.d/some.lib" "${TEST_DIR}/target/profile.d/2--early--foo--some.lib"
+  ln -s "../../sandbox/foo/profile.d/some.lib" "${TEST_DIR}/target/profile.d/foo--some.lib"
+
+  manifest_dir="${TEST_DIR}/home/.local/state/shimmer"
+  run --separate-stderr manifest__compile "${TEST_DIR}/target" "${SANDBOX}" "${TEST_DIR}/home/.local/state" 1048576
+  [ "$status" -eq 0 ]
+  compile_stderr="${stderr}"
+
+  # 2--early--foo--some.lib sorts before 50--... and foo--... under sort -Vf, so it wins
+  run grep "profile.d/2--early--foo--some.lib" "${manifest_dir}/manifest.tsv"
+  [ "$status" -eq 0 ]
+
+  # Later duplicates pointing to foo/profile.d/some.lib are skipped
+  run grep "profile.d/50--${expected_pfx}--foo--some.lib" "${manifest_dir}/manifest.tsv"
+  [ "$status" -ne 0 ]
+  run grep "profile.d/foo--some.lib" "${manifest_dir}/manifest.tsv"
+  [ "$status" -ne 0 ]
+
+  # Count total occurrences of foo/profile.d/some.lib in manifest.tsv -> exactly 1
+  count="$(grep -Fc "${SANDBOX}/foo/profile.d/some.lib" "${manifest_dir}/manifest.tsv")"
+  [ "$count" -eq 1 ]
+
+  # Warning logged to stderr for skipped duplicates
+  [[ "$compile_stderr" == *"Skipping duplicate profile.d target"* ]]
+  [[ "$compile_stderr" == *"50--${expected_pfx}--foo--some.lib"* ]]
+  [[ "$compile_stderr" == *"profile.d/foo--some.lib"* ]]
+}
+
+@test "load-manifest.sh skips duplicate real_path entries and unsets seen-target state" {
+  printf 'LOAD_COUNT=$(( ${LOAD_COUNT:-0} + 1 ))\nexport LOAD_COUNT\n' > "${SANDBOX}/foo/profile.d/some.lib"
+  link__apply "${SANDBOX}" "${TEST_DIR}/target" "profile.d"
+
+  manifest_dir="${TEST_DIR}/home/.local/state/shimmer"
+  manifest__compile "${TEST_DIR}/target" "${SANDBOX}" "${TEST_DIR}/home/.local/state" 1048576
+
+  # Inject a duplicate P row pointing to the same canonical target
+  sig="$(manifest__compute_sig "${SANDBOX}/foo/profile.d/some.lib" 1048576)"
+  printf 'P\t%s\t%s\tprofile.d/99--dup--foo--some.lib\n' "${SANDBOX}/foo/profile.d/some.lib" "${sig}" >> "${manifest_dir}/manifest.tsv"
+  ck="$(cksum "${manifest_dir}/manifest.tsv")"
+  printf '%s\n' "${ck%% *}" > "${manifest_dir}/manifest.cksum"
+
+  run bash -c "
+    export SHIMMER_MANIFEST_DIR='${manifest_dir}'
+    source '${REPO_ROOT}/profile.d/load-manifest.sh'
+    printf 'COUNT=%s;SEEN=%s\n' \"\${LOAD_COUNT}\" \"\${_shimmer_seen_targets:-}\"
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = "COUNT=1;SEEN=" ]
+
+  # Also verify eval stream mode emits foo/profile.d/some.lib only once
+  run env SHIMMER_MANIFEST_DIR="${manifest_dir}" "${REPO_ROOT}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  eval_count="$(printf '%s\n' "$output" | grep -Fc "${SANDBOX}/foo/profile.d/some.lib")"
+  [ "$eval_count" -eq 1 ]
 }

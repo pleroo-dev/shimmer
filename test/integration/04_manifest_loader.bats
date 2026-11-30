@@ -82,8 +82,9 @@ teardown() {
     export SHIMMER_INTEGRITY_MODE=halt
     source '${SANDBOX}/profile.d/load-manifest.sh'
   "
+  expected_pfx="${TEST_DIR##*/}-sandbox"
   [ "$status" -ne 0 ]
-  [[ "$stderr" =~ "Integrity mismatch on profile.d/foo--some.lib" ]]
+  [[ "$stderr" == *"Integrity mismatch on profile.d/50--${expected_pfx}--foo--some.lib"* ]]
 }
 
 @test "integrity mode auto-update updates manifest in CI session" {
@@ -180,4 +181,36 @@ teardown() {
   [[ "$stderr" =~ "Integrity mismatch detected" ]]
   [[ ! "$stderr" =~ "updated" ]]
   [ "$(cat "${manifest_cksum}")" = "${orig_ck}" ]
+}
+
+@test "sequence ordering in sources.list governs startup load order and skips duplicates" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  src_late="${TEST_DIR}/src_late"
+  src_early="${TEST_DIR}/src_early"
+  mkdir -p "${src_late}/alpha/profile.d" "${src_early}/zeta/profile.d"
+  printf 'ORDER="${ORDER:-} late"; export ORDER\n' > "${src_late}/alpha/profile.d/run.sh"
+  printf 'ORDER="${ORDER:-} early"; export ORDER\n' > "${src_early}/zeta/profile.d/run.sh"
+
+  ./bin/shimmer dir add "${src_late}" sequence=80 prefix=late
+  ./bin/shimmer dir add "${src_early}" sequence=10 prefix=early
+
+  # Even though alpha < zeta alphabetically, sequence 10 must load before sequence 80
+  [ -L "${TARGET_DIR}/profile.d/10--early--zeta--run.sh" ]
+  [ -L "${TARGET_DIR}/profile.d/80--late--alpha--run.sh" ]
+
+  # Create a manual duplicate symlink in profile.d pointing to early script and re-cksum
+  ln -s "../../src_early/zeta/profile.d/run.sh" "${TARGET_DIR}/profile.d/95--dup--zeta--run.sh"
+  run --separate-stderr ./bin/shimmer cksum
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"Skipping duplicate profile.d target"* ]]
+
+  run sh -c "
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    . '${SANDBOX}/profile.d/load-manifest.sh'
+    printf 'RESULT=%s\n' \"\${ORDER}\"
+  "
+  [ "$status" -eq 0 ]
+  [ "$output" = "RESULT= early late" ]
 }

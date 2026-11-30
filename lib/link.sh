@@ -90,11 +90,34 @@ _link__format_internal_collisions() {
   '
 }
 
-# @description Resolves all source roots with attributes (source, seq, prefix) for processing.
+# @description Computes default <parent>-<source_basename> prefix for a canonical path.
+# @arg $1 string Canonical directory path
+# @return 0 on success, emits default prefix to stdout
+_link__default_prefix() {
+  if command -v source__default_prefix >/dev/null 2>&1; then
+    source__default_prefix "${1}"
+    return 0
+  fi
+  _ldp_path="${1%/}"
+  _ldp_base="${_ldp_path##*/}"
+  _ldp_parent="${_ldp_path%/*}"
+  if test "${_ldp_parent}" = "${_ldp_path}"; then
+    _ldp_parent=""
+  fi
+  _ldp_parent_base="${_ldp_parent##*/}"
+  if test -n "${_ldp_parent_base}"; then
+    printf '%s-%s\n' "${_ldp_parent_base}" "${_ldp_base}"
+  else
+    printf '%s\n' "${_ldp_base:--}"
+  fi
+  return 0
+}
+
+# @description Resolves all source roots with attributes (source, seq, prefix, custom) for processing.
 # If sources are configured in sources.list, returns them.
-# Otherwise, if $1 (legacy source_dir) is provided, uses it as a single source with seq 50 and no prefix.
+# Otherwise, if $1 (legacy source_dir) is provided, uses it as a single source with seq 50 and <parent>-<basename> default prefix.
 # @arg $1 string Fallback source directory
-# @return 0 on success, emits tab-separated: path\tsequence\tprefix to stdout
+# @return 0 on success, emits tab-separated: path\tsequence\tprefix\tcustom to stdout
 _link__get_sources() {
   _fallback_src="${1:-}"
 
@@ -109,11 +132,29 @@ _link__get_sources() {
 
   # Fallback to single directory if provided
   if test -n "${_fallback_src}"; then
-    printf '%s	50	-\n' "${_fallback_src}"
+    _fb_canon="$(realpath "${_fallback_src}" 2>/dev/null || printf '%s' "${_fallback_src}")"
+    _fb_pfx="$(_link__default_prefix "${_fb_canon}")"
+    printf '%s	50	%s	0\n' "${_fb_canon}" "${_fb_pfx}"
     return 0
   fi
 
   return 1
+}
+
+# @description Resolves a symlink by one hop without following further symlinks.
+# @arg $1 string Path to symlink
+# @return 0 on success emitting canonical one-hop path, 1 on failure
+_link__resolve_hop() {
+  _rh_link="${1}"
+  _rh_raw="$(readlink "${_rh_link}" 2>/dev/null || true)"
+  test -n "${_rh_raw}" || return 1
+  case "${_rh_raw}" in
+    /*) _rh_full="${_rh_raw}" ;;
+    *) _rh_full="${_rh_link%/*}/${_rh_raw}" ;;
+  esac
+  _rh_dir="$(cd "${_rh_full%/*}" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s\n' "${_rh_dir}" "${_rh_full##*/}"
+  return 0
 }
 
 # @description Applies relative symlinks for all packages and categories across all sources.
@@ -131,6 +172,23 @@ link__apply() {
     return 1
   }
 
+  _max_seq=0
+  while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
+    test -n "${_s_root}" || continue
+    case "${_s_seq}" in
+      "" | *[!0-9]*) _s_seq=50 ;;
+    esac
+    if test "${_s_seq}" -gt "${_max_seq}"; then
+      _max_seq="${_s_seq}"
+    fi
+  done <<EOF
+${_configured_sources}
+EOF
+  _pad_width="${#_max_seq}"
+  if test "${_pad_width}" -lt 2; then
+    _pad_width=2
+  fi
+
   _all_collisions=""
   _all_external_warnings=""
 
@@ -141,22 +199,27 @@ link__apply() {
     # Iterate over sources in sequence order
     while IFS='	' read -r _source_root _source_seq _source_pfx _source_custom; do
       test -n "${_source_root}" || continue
-      test "${_source_pfx}" = "-" && _source_pfx=""
+      case "${_source_seq}" in
+        "" | *[!0-9]*) _source_seq=50 ;;
+      esac
+      if test -z "${_source_pfx}" || test "${_source_pfx}" = "-"; then
+        _source_pfx="$(_link__default_prefix "${_source_root}")"
+        _source_custom=0
+      fi
+      _custom_flag="${_source_custom:-0}"
 
       if test ! -d "${_source_root}"; then
         log__warn "Source directory does not exist or is unmounted: ${_source_root}"
         continue
       fi
 
-      _pfx_field="${_source_pfx:--}"
-
-      # Check root-level category directory (self-package)
+      # Check root-level category directory (self-package or refactor overlay)
       if test -d "${_source_root}/${_cat}"; then
         _root_pkg="${_source_root##*/}"
         for _file in "${_source_root}/${_cat}"/*; do
           test -e "${_file}" || continue
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_file}	${_pfx_field}	${_source_root}
+          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
@@ -176,7 +239,7 @@ link__apply() {
         for _file in "${_cat_dir}"/*; do
           test -e "${_file}" || continue
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_file}	${_pfx_field}	${_source_root}
+          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
@@ -186,53 +249,35 @@ link__apply() {
 ${_configured_sources}
 EOF
 
-    test -n "${_candidate_files}" || continue
-
     _tgt_subdir="${_tgt_dir}/${_cat}"
-    test -d "${_tgt_subdir}" || mkdir -p "${_tgt_subdir}"
 
     _duplicates=""
     if test "${_cat}" != "profile.d" && test -n "${_candidate_basenames}"; then
       _duplicates="$(printf '%s' "${_candidate_basenames}" | sort | uniq -d)"
     fi
 
-    # Remove any pre-existing bare links for duplicated basenames
-    if test "${_cat}" != "profile.d" && test -n "${_duplicates}"; then
-      for _dup_b in ${_duplicates}; do
-        _bare_link="${_tgt_subdir}/${_dup_b}"
-        if test -L "${_bare_link}"; then
-          _bare_tgt="$(realpath "${_bare_link}" 2>/dev/null || readlink "${_bare_link}" 2>/dev/null || true)"
-          _is_cand=0
-          while IFS='	' read -r _p _b _f _pfx _root; do
-            if test "${_bare_tgt}" = "${_f}"; then
-              _is_cand=1
-              break
-            fi
-          done <<EOF
-${_candidate_files}
-EOF
-          if test "${_is_cand}" -eq 1; then
-            rm -f "${_bare_link}"
-          fi
-        fi
-      done
-    fi
-
     _ext_collisions=""
     _external_basenames=""
-    if test "${_cat}" != "profile.d"; then
+    if test "${_cat}" != "profile.d" && test -n "${_candidate_files}"; then
       _old_ifs="${IFS}"
       IFS='	'
-      while read -r _p _b _f _pfx _root; do
+      while read -r _p _b _f _pfx _root _seq _custom _is_root; do
         test -n "${_p}" || continue
-        test "${_pfx}" = "-" && _pfx=""
         _dest="${_tgt_subdir}/${_b}"
         _is_ext=0
         if test -e "${_dest}" || test -L "${_dest}"; then
           if test -L "${_dest}"; then
+            _hop_tgt="$(_link__resolve_hop "${_dest}" || true)"
             _resolved_tgt="$(realpath "${_dest}" 2>/dev/null || readlink "${_dest}" 2>/dev/null || true)"
             _is_known_src=0
             while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
+              test -n "${_s_root}" || continue
+              case "${_hop_tgt}" in
+                "${_s_root}"/*)
+                  _is_known_src=1
+                  break
+                  ;;
+              esac
               case "${_resolved_tgt}" in
                 "${_s_root}"/*)
                   _is_known_src=1
@@ -265,106 +310,143 @@ EOF
       fi
     fi
 
-    # Prune orphaned links in target that point to missing/deleted files or removed sources
-    for _existing in "${_tgt_subdir}"/*; do
-      test -L "${_existing}" || continue
-      _dest_target="$(realpath "${_existing}" 2>/dev/null || readlink "${_existing}" 2>/dev/null || true)"
-      # If link points into a known source that was removed or file no longer in candidate_files
-      _is_candidate=0
-      while IFS='	' read -r _p _b _f _pfx _root; do
-        test -n "${_f}" || continue
-        if test "${_dest_target}" = "${_f}"; then
-          _is_candidate=1
-          break
-        fi
-      done <<EOF
-${_candidate_files}
-EOF
-      if test "${_is_candidate}" -eq 0; then
-        _should_prune=0
-        if test ! -e "${_existing}" || test ! -e "${_dest_target}"; then
-          _should_prune=1
+    # Build desired (link_name, source_file, rel_src) set prior to directory mutations
+    _desired_links=""
+    if test -n "${_candidate_files}"; then
+      while IFS='	' read -r _p _b _f _pfx _root _seq _custom _is_root; do
+        test -n "${_p}" || continue
+
+        if test "${_cat}" = "profile.d"; then
+          if test "${_b}" = "load-manifest.sh"; then
+            _link_name="shimmer--load-manifest.sh"
+          else
+            _seq_clean="${_seq#"${_seq%%[!0]*}"}"
+            _seq_clean="${_seq_clean:-0}"
+            _padded_seq="$(printf "%0${_pad_width}d" "${_seq_clean}")"
+            if test "${_is_root}" = "1"; then
+              _link_name="${_padded_seq}--${_pfx}--${_b}"
+            else
+              _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
+            fi
+          fi
+        elif test "${_custom}" = "1" && test -n "${_pfx}"; then
+          if test "${_is_root}" = "1"; then
+            _link_name="${_pfx}--${_b}"
+          else
+            _link_name="${_pfx}--${_p}--${_b}"
+          fi
         else
-          # Check if link points into any currently configured source
-          while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-            test -n "${_s_root}" || continue
-            case "${_dest_target}" in
-              "${_s_root}"/*)
-                _should_prune=1
-                break
+          _is_dup=0
+          if test -n "${_duplicates}"; then
+            case "
+${_duplicates}
+" in
+              *"
+${_b}
+"*)
+                _is_dup=1
+                _all_collisions="${_all_collisions}${_cat}	${_b}	${_p}	${_root}
+"
                 ;;
             esac
-          done <<SEOF
-${_configured_sources}
-SEOF
-          # Check if link was previously recorded in manifest.tsv
-          _m_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
-          if test "${_should_prune}" -eq 0 && test -f "${_m_file}"; then
-            _rel_check="${_cat}/${_existing##*/}"
-            if grep -Fq "	${_dest_target}	" "${_m_file}" 2>/dev/null || grep -Fq "	${_rel_check}" "${_m_file}" 2>/dev/null; then
-              _should_prune=1
-            fi
+          fi
+
+          if test -n "${_external_basenames}"; then
+            case "
+${_external_basenames}
+" in
+              *"
+${_b}
+"*)
+                _is_dup=1
+                ;;
+            esac
+          fi
+
+          if test "${_is_dup}" -eq 1; then
+            _link_name="${_p}--${_b}"
+          else
+            _link_name="${_b}"
           fi
         fi
 
-        if test "${_should_prune}" -eq 1; then
-          rm -f "${_existing}"
-        fi
-      fi
-    done
-
-    while IFS='	' read -r _p _b _f _pfx _root; do
-      test -n "${_p}" || continue
-      test "${_pfx}" = "-" && _pfx=""
-
-      if test -n "${_pfx}"; then
-        # When source has prefix/as, use as--bname or as--pkg--bname (if root pkg, omit pkg)
-        if test "${_p}" = "${_root##*/}"; then
-          _link_name="${_pfx}--${_b}"
-        else
-          _link_name="${_pfx}--${_p}--${_b}"
-        fi
-      elif test "${_cat}" = "profile.d"; then
-        _link_name="${_p}--${_b}"
-      else
-        _is_dup=0
-        if test -n "${_duplicates}"; then
-          case "
-${_duplicates}
-" in
-            *"
-${_b}
-"*)
-              _is_dup=1
-              _all_collisions="${_all_collisions}${_cat}	${_b}	${_p}	${_root}
+        _rel_src="$(link__make_relative "${_tgt_subdir}" "${_f}")"
+        _desired_links="${_desired_links}${_link_name}	${_f}	${_rel_src}
 "
-              ;;
-          esac
-        fi
-
-        if test -n "${_external_basenames}"; then
-          case "
-${_external_basenames}
-" in
-            *"
-${_b}
-"*)
-              _is_dup=1
-              ;;
-          esac
-        fi
-
-        if test "${_is_dup}" -eq 1; then
-          _link_name="${_p}--${_b}"
-        else
-          _link_name="${_b}"
-        fi
-      fi
-
-      _rel_src="$(link__make_relative "${_tgt_subdir}" "${_f}")"
-      ln -sf "${_rel_src}" "${_tgt_subdir}/${_link_name}"
-    done <<EOF
+      done <<EOF
 ${_candidate_files}
+EOF
+    fi
+
+    # Prune orphaned or superseded managed symlinks in target subdirectory
+    if test -d "${_tgt_subdir}"; then
+      for _existing in "${_tgt_subdir}"/*; do
+        test -L "${_existing}" || continue
+        _existing_name="${_existing##*/}"
+        _hop_target="$(_link__resolve_hop "${_existing}" || true)"
+        _dest_target="$(realpath "${_existing}" 2>/dev/null || readlink "${_existing}" 2>/dev/null || true)"
+
+        _is_desired=0
+        if test -n "${_desired_links}"; then
+          while IFS='	' read -r _d_name _d_file _d_rel; do
+            test -n "${_d_name}" || continue
+            if test "${_existing_name}" = "${_d_name}"; then
+              if test "${_hop_target}" = "${_d_file}" || test "${_dest_target}" = "${_d_file}"; then
+                _is_desired=1
+                break
+              fi
+            fi
+          done <<EOF
+${_desired_links}
+EOF
+        fi
+
+        if test "${_is_desired}" -eq 0; then
+          _should_prune=0
+          if test ! -e "${_existing}" || test ! -e "${_dest_target}"; then
+            _should_prune=1
+          else
+            while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
+              test -n "${_s_root}" || continue
+              case "${_hop_target}" in
+                "${_s_root}"/*)
+                  _should_prune=1
+                  break
+                  ;;
+              esac
+              case "${_dest_target}" in
+                "${_s_root}"/*)
+                  _should_prune=1
+                  break
+                  ;;
+              esac
+            done <<SEOF
+${_configured_sources}
+SEOF
+            _m_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
+            if test "${_should_prune}" -eq 0 && test -f "${_m_file}"; then
+              _rel_check="${_cat}/${_existing_name}"
+              if grep -Fq "	${_dest_target}	" "${_m_file}" 2>/dev/null || grep -Fq "	${_rel_check}" "${_m_file}" 2>/dev/null; then
+                _should_prune=1
+              fi
+            fi
+          fi
+
+          if test "${_should_prune}" -eq 1; then
+            rm -f "${_existing}"
+          fi
+        fi
+      done
+    fi
+
+    test -n "${_desired_links}" || continue
+    test -d "${_tgt_subdir}" || mkdir -p "${_tgt_subdir}"
+
+    while IFS='	' read -r _d_name _d_file _d_rel; do
+      test -n "${_d_name}" || continue
+      ln -sf "${_d_rel}" "${_tgt_subdir}/${_d_name}"
+    done <<EOF
+${_desired_links}
 EOF
   done
 
@@ -407,11 +489,18 @@ link__remove() {
 
     for _entry in "${_tgt_subdir}"/*; do
       test -L "${_entry}" || continue
+      _hop_target="$(_link__resolve_hop "${_entry}" || true)"
       _dest_target="$(realpath "${_entry}" 2>/dev/null || readlink "${_entry}" 2>/dev/null || true)"
 
       _is_owned=0
       while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
         test -n "${_s_root}" || continue
+        case "${_hop_target}" in
+          "${_s_root}"/*)
+            _is_owned=1
+            break
+            ;;
+        esac
         case "${_dest_target}" in
           "${_s_root}"/*)
             _is_owned=1
