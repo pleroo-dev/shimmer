@@ -1783,18 +1783,63 @@ EOF
 
 MANIFEST__STAT_FLAG="${SHIMMER_STAT_FLAG:-}"
 MANIFEST__STAT_FMT="${SHIMMER_STAT_FMT:-}"
-if test -z "${MANIFEST__STAT_FLAG}"; then
-  case "$(uname -s 2>/dev/null)" in
-    Darwin | *BSD*)
-      MANIFEST__STAT_FLAG="-f"
-      MANIFEST__STAT_FMT='%m:%z'
-      ;;
-    *)
-      MANIFEST__STAT_FLAG="-c"
-      MANIFEST__STAT_FMT='%Y:%s'
+_MANIFEST__META=""
+
+# @description Extracts validated <mtime>:<size> metadata for a target file into _MANIFEST__META.
+# @arg $1 string Path to target file
+# @return 0 on valid single-line numeric metadata, 1 otherwise
+_manifest__stat_meta() {
+  _msm_file="${1:-}"
+  _MANIFEST__META=""
+  _msm_out=""
+
+  if test -n "${MANIFEST__STAT_FLAG}" && test -n "${MANIFEST__STAT_FMT}"; then
+    _msm_out="$(stat "${MANIFEST__STAT_FLAG}" "${MANIFEST__STAT_FMT}" "${_msm_file}" 2>/dev/null || true)"
+    case "${_msm_out}" in
+      [0-9]*:[0-9]*)
+        case "${_msm_out}" in
+          *:*:* | *[!0-9:]*) ;;
+          *)
+            _MANIFEST__META="${_msm_out}"
+            return 0
+            ;;
+        esac
+        ;;
+    esac
+  fi
+
+  _msm_out="$(stat -c '%Y:%s' "${_msm_file}" 2>/dev/null || true)"
+  case "${_msm_out}" in
+    [0-9]*:[0-9]*)
+      case "${_msm_out}" in
+        *:*:* | *[!0-9:]*) ;;
+        *)
+          MANIFEST__STAT_FLAG="-c"
+          MANIFEST__STAT_FMT='%Y:%s'
+          _MANIFEST__META="${_msm_out}"
+          return 0
+          ;;
+      esac
       ;;
   esac
-fi
+
+  _msm_out="$(stat -f '%m:%z' "${_msm_file}" 2>/dev/null || true)"
+  case "${_msm_out}" in
+    [0-9]*:[0-9]*)
+      case "${_msm_out}" in
+        *:*:* | *[!0-9:]*) ;;
+        *)
+          MANIFEST__STAT_FLAG="-f"
+          MANIFEST__STAT_FMT='%m:%z'
+          _MANIFEST__META="${_msm_out}"
+          return 0
+          ;;
+      esac
+      ;;
+  esac
+
+  return 1
+}
 
 # @description Computes composite signature (mtime:size:[checksum]) for a target file.
 # @arg $1 string Path to target file
@@ -1804,9 +1849,14 @@ manifest__compute_sig() {
   _sig_file="${1:-}"
   _max_cksum="${2:-1048576}"
 
-  _meta="$(stat "${MANIFEST__STAT_FLAG}" "${MANIFEST__STAT_FMT}" "${_sig_file}" 2>/dev/null || true)"
-  _mtime="${_meta%%:*}"
-  _size="${_meta#*:}"
+  _manifest__stat_meta "${_sig_file}" || true
+  if test -n "${_MANIFEST__META}"; then
+    _mtime="${_MANIFEST__META%%:*}"
+    _size="${_MANIFEST__META#*:}"
+  else
+    _mtime=""
+    _size=""
+  fi
   _ck=""
 
   if test -n "${_size}" && test "${_max_cksum}" -gt 0 && test "${_size}" -le "${_max_cksum}" 2>/dev/null; then

@@ -122,3 +122,115 @@ teardown() {
   eval_count="$(printf '%s\n' "$output" | grep -Fc "${SANDBOX}/foo/profile.d/some.lib")"
   [ "$eval_count" -eq 1 ]
 }
+
+@test "manifest__compute_sig detects GNU stat even when uname reports Darwin" {
+  mock_bin="${TEST_DIR}/mock_darwin"
+  mkdir -p "${mock_bin}"
+  cat <<'EOF' > "${mock_bin}/uname"
+#!/bin/sh
+printf 'Darwin\n'
+EOF
+  chmod +x "${mock_bin}/uname"
+
+  # Mock GNU stat (-c '%Y:%s' succeeds; -f dumps multi-line filesystem stats)
+  cat <<'EOF' > "${mock_bin}/stat"
+#!/bin/sh
+if [ "$1" = "-c" ] && [ "$2" = "%Y:%s" ]; then
+  wc_bytes="$(wc -c < "$3" | tr -d ' ')"
+  printf '1700000123:%s\n' "${wc_bytes}"
+  exit 0
+fi
+if [ "$1" = "-f" ]; then
+  printf '  File: "%s"\n    ID: deadbeef Namelen: 255 Type: apfs\nBlock size: 4096\n' "$3"
+  exit 1
+fi
+exit 1
+EOF
+  chmod +x "${mock_bin}/stat"
+
+  test_file="${TEST_DIR}/darwin_gnu.sh"
+  printf 'export FOO=1\n' > "${test_file}"
+
+  PATH="${mock_bin}:${PATH}"
+  MANIFEST__STAT_FLAG=""
+  MANIFEST__STAT_FMT=""
+  _manifest__stat_meta "${test_file}"
+  [ "$MANIFEST__STAT_FLAG" = "-c" ]
+  [ "$MANIFEST__STAT_FMT" = "%Y:%s" ]
+
+  run manifest__compute_sig "${test_file}" 1048576
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^1700000123:13:[0-9]+$ ]]
+}
+
+@test "manifest__compute_sig falls back to BSD stat -f when -c is unsupported" {
+  mock_bin="${TEST_DIR}/mock_bsd"
+  mkdir -p "${mock_bin}"
+  cat <<'EOF' > "${mock_bin}/stat"
+#!/bin/sh
+if [ "$1" = "-c" ]; then
+  printf 'stat: illegal option -- c\n' >&2
+  exit 1
+fi
+if [ "$1" = "-f" ] && [ "$2" = "%m:%z" ]; then
+  wc_bytes="$(wc -c < "$3" | tr -d ' ')"
+  printf '1700000456:%s\n' "${wc_bytes}"
+  exit 0
+fi
+exit 1
+EOF
+  chmod +x "${mock_bin}/stat"
+
+  test_file="${TEST_DIR}/bsd_only.sh"
+  printf 'export BAR=2\n' > "${test_file}"
+
+  PATH="${mock_bin}:${PATH}"
+  MANIFEST__STAT_FLAG=""
+  MANIFEST__STAT_FMT=""
+  _manifest__stat_meta "${test_file}"
+  [ "$MANIFEST__STAT_FLAG" = "-f" ]
+  [ "$MANIFEST__STAT_FMT" = "%m:%z" ]
+
+  run manifest__compute_sig "${test_file}" 1048576
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^1700000456:13:[0-9]+$ ]]
+}
+
+@test "manifest__compute_sig self-heals stale SHIMMER_STAT_FLAG mismatching active stat" {
+  test_file="${TEST_DIR}/self_heal.sh"
+  printf 'export BAZ=3\n' > "${test_file}"
+
+  # Simulate stale BSD flags (-f %m:%z) against GNU stat
+  MANIFEST__STAT_FLAG="-f"
+  MANIFEST__STAT_FMT="%m:%z"
+
+  _manifest__stat_meta "${test_file}"
+  [ "$MANIFEST__STAT_FLAG" = "-c" ]
+  [ "$MANIFEST__STAT_FMT" = "%Y:%s" ]
+
+  run manifest__compute_sig "${test_file}" 1048576
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ ^[0-9]+:13:[0-9]+$ ]]
+}
+
+@test "manifest__compute_sig degrades cleanly to single-line empty metadata when stat fails" {
+  mock_bin="${TEST_DIR}/mock_broken"
+  mkdir -p "${mock_bin}"
+  cat <<'EOF' > "${mock_bin}/stat"
+#!/bin/sh
+printf '  File: "%s"\n    ID: broken multi-line output\n' "$3"
+exit 1
+EOF
+  chmod +x "${mock_bin}/stat"
+
+  test_file="${TEST_DIR}/broken_stat.sh"
+  printf 'export QUX=4\n' > "${test_file}"
+
+  PATH="${mock_bin}:${PATH}"
+  MANIFEST__STAT_FLAG=""
+  MANIFEST__STAT_FMT=""
+
+  run manifest__compute_sig "${test_file}" 1048576
+  [ "$status" -eq 0 ]
+  [ "$output" = "::" ]
+}

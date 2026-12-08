@@ -214,3 +214,107 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "RESULT= early late" ]
 }
+
+@test "shimmer cksum with GNU stat on Darwin verifies cleanly in fresh BSD-stat and inherited-gnubin shells" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+
+  real_stat="$(command -v stat)"
+  bsd_bin="${TEST_DIR}/bsd_bin"
+  gnu_bin="${TEST_DIR}/gnubin"
+  mkdir -p "${bsd_bin}" "${gnu_bin}"
+
+  # Helper reading real mtime:size portably using host stat
+  real_meta_script="${TEST_DIR}/real_meta.sh"
+  cat <<EOF > "${real_meta_script}"
+#!/bin/sh
+out="\$("${real_stat}" -c '%Y:%s' "\$1" 2>/dev/null || "${real_stat}" -f '%m:%z' "\$1")"
+printf '%s\n' "\${out}"
+EOF
+  chmod +x "${real_meta_script}"
+
+  # Simulate Darwin kernel on both pre-startup and post-startup PATH
+  cat <<'EOF' > "${bsd_bin}/uname"
+#!/bin/sh
+printf 'Darwin\n'
+EOF
+  chmod +x "${bsd_bin}/uname"
+
+  # BSD /usr/bin/stat: supports -f '%m:%z', rejects -c
+  cat <<EOF > "${bsd_bin}/stat"
+#!/bin/sh
+if [ "\$1" = "-c" ]; then
+  printf 'stat: illegal option -- c\n' >&2
+  exit 1
+fi
+if [ "\$1" = "-f" ] && [ "\$2" = "%m:%z" ]; then
+  exec "${real_meta_script}" "\$3"
+fi
+exit 1
+EOF
+  chmod +x "${bsd_bin}/stat"
+
+  # GNU /opt/homebrew/gnubin/stat: supports -c '%Y:%s'; -f means --file-system (multi-line output)
+  cat <<EOF > "${gnu_bin}/stat"
+#!/bin/sh
+if [ "\$1" = "-c" ] && [ "\$2" = "%Y:%s" ]; then
+  exec "${real_meta_script}" "\$3"
+fi
+if [ "\$1" = "-f" ]; then
+  printf '  File: "%s"\n    ID: 484a84b8 Namelen: 255 Type: apfs\nBlock size: 4096\n' "\$3"
+  exit 1
+fi
+exit 1
+EOF
+  chmod +x "${gnu_bin}/stat"
+
+  # Add a sequence=00 profile.d script that prepends gnubin to PATH and a >max-cksum binary
+  early_src="${TEST_DIR}/laptop_lnk"
+  mkdir -p "${early_src}/profile.d" "${SANDBOX}/foo/bin"
+  cat <<EOF > "${early_src}/profile.d/00-export-path.sh"
+PATH="${gnu_bin}:\${PATH}"
+export PATH
+export GNUBIN_ACTIVE="yes"
+EOF
+  printf '%128s' 'B' > "${SANDBOX}/foo/bin/large-app-bin"
+  chmod +x "${SANDBOX}/foo/bin/large-app-bin"
+
+  orig_path="${PATH}"
+  export SHIMMER_MAX_CKSUM=64
+
+  # 1. Register sources under initial BSD-stat PATH
+  PATH="${bsd_bin}:${orig_path}" ./bin/shimmer dir add "${SANDBOX}" sequence=50
+  PATH="${bsd_bin}:${orig_path}" ./bin/shimmer dir add "${early_src}" sequence=0 prefix=laptop
+
+  # Confirm large binary recorded metadata-only signature (omitted CRC)
+  grep -Eq '^B	.*/large-app-bin	[0-9]+:128:	bin/large-app-bin$' "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
+
+  # 2. Run shimmer cksum in an active shell where 00-export-path.sh put gnubin ahead of bsd_bin on Darwin
+  run --separate-stderr env PATH="${gnu_bin}:${bsd_bin}:${orig_path}" SHIMMER_MAX_CKSUM=64 ./bin/shimmer cksum
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+
+  # 3. Immediately open a brand-new terminal starting with fresh BSD-stat PATH (before 00-export-path.sh runs)
+  run --separate-stderr sh -c "
+    export PATH='${bsd_bin}:${orig_path}'
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    export SHIMMER_MAX_CKSUM=64
+    . '${SANDBOX}/profile.d/load-manifest.sh'
+    printf 'GNUBIN=%s;STAT=%s\n' \"\${GNUBIN_ACTIVE:-no}\" \"\$(command -v stat)\"
+  "
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "GNUBIN=yes;STAT=${gnu_bin}/stat" ]
+
+  # 4. Open an interactive subshell that already inherits gnubin on PATH on Darwin (verifying >max-cksum binary too)
+  run --separate-stderr sh -c "
+    export PATH='${gnu_bin}:${bsd_bin}:${orig_path}'
+    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+    export SHIMMER_MAX_CKSUM=64
+    . '${SANDBOX}/profile.d/load-manifest.sh'
+    printf 'SUBSHELL_OK=%s\n' \"\${GNUBIN_ACTIVE:-no}\"
+  "
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  [ "$output" = "SUBSHELL_OK=yes" ]
+}

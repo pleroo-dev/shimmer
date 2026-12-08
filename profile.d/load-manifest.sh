@@ -139,18 +139,60 @@ fi
 
 _shimmer_stat_flag="${SHIMMER_STAT_FLAG:-}"
 _shimmer_stat_fmt="${SHIMMER_STAT_FMT:-}"
-if test -z "${_shimmer_stat_flag}"; then
-  case "$(uname -s 2>/dev/null)" in
-    Darwin | *BSD*)
-      _shimmer_stat_flag="-f"
-      _shimmer_stat_fmt='%m:%z'
-      ;;
-    *)
-      _shimmer_stat_flag="-c"
-      _shimmer_stat_fmt='%Y:%s'
+_shimmer_meta=""
+
+_shimmer_stat_meta() {
+  _shimmer_sm_file="${1:-}"
+  _shimmer_meta=""
+  _shimmer_sm_out=""
+
+  if test -n "${_shimmer_stat_flag}" && test -n "${_shimmer_stat_fmt}"; then
+    _shimmer_sm_out="$(stat "${_shimmer_stat_flag}" "${_shimmer_stat_fmt}" "${_shimmer_sm_file}" 2>/dev/null || true)"
+    case "${_shimmer_sm_out}" in
+      [0-9]*:[0-9]*)
+        case "${_shimmer_sm_out}" in
+          *:*:* | *[!0-9:]*) ;;
+          *)
+            _shimmer_meta="${_shimmer_sm_out}"
+            return 0
+            ;;
+        esac
+        ;;
+    esac
+  fi
+
+  _shimmer_sm_out="$(stat -c '%Y:%s' "${_shimmer_sm_file}" 2>/dev/null || true)"
+  case "${_shimmer_sm_out}" in
+    [0-9]*:[0-9]*)
+      case "${_shimmer_sm_out}" in
+        *:*:* | *[!0-9:]*) ;;
+        *)
+          _shimmer_stat_flag="-c"
+          _shimmer_stat_fmt='%Y:%s'
+          _shimmer_meta="${_shimmer_sm_out}"
+          return 0
+          ;;
+      esac
       ;;
   esac
-fi
+
+  _shimmer_sm_out="$(stat -f '%m:%z' "${_shimmer_sm_file}" 2>/dev/null || true)"
+  case "${_shimmer_sm_out}" in
+    [0-9]*:[0-9]*)
+      case "${_shimmer_sm_out}" in
+        *:*:* | *[!0-9:]*) ;;
+        *)
+          _shimmer_stat_flag="-f"
+          _shimmer_stat_fmt='%m:%z'
+          _shimmer_meta="${_shimmer_sm_out}"
+          return 0
+          ;;
+      esac
+      ;;
+  esac
+
+  return 1
+}
 
 _shimmer_now() {
   if test "${_shimmer_has_hires}" -eq 1; then
@@ -200,9 +242,14 @@ if test -f "${_shimmer_manifest_file}"; then
     _shimmer_display_cksum=""
 
     if test -f "${_shimmer_target}"; then
-      _shimmer_meta="$(stat "${_shimmer_stat_flag}" "${_shimmer_stat_fmt}" "${_shimmer_target}" 2>/dev/null || true)"
-      _shimmer_curr_mtime="${_shimmer_meta%%:*}"
-      _shimmer_curr_size="${_shimmer_meta#*:}"
+      _shimmer_stat_meta "${_shimmer_target}" || true
+      if test -n "${_shimmer_meta}"; then
+        _shimmer_curr_mtime="${_shimmer_meta%%:*}"
+        _shimmer_curr_size="${_shimmer_meta#*:}"
+      else
+        _shimmer_curr_mtime=""
+        _shimmer_curr_size=""
+      fi
 
       _shimmer_exp_mtime="${_shimmer_expected_sig%%:*}"
       _shimmer_rest="${_shimmer_expected_sig#*:}"
@@ -248,14 +295,14 @@ if test -f "${_shimmer_manifest_file}"; then
         # Teardown internal state
         unset _shimmer_manifest_dir _shimmer_manifest_file _shimmer_manifest_cksum_file
         unset _shimmer_mode _shimmer_debug _shimmer_max_cksum _shimmer_can_update _shimmer_has_hires
-        unset _shimmer_stat_flag _shimmer_stat_fmt
+        unset _shimmer_stat_flag _shimmer_stat_fmt _shimmer_sm_file _shimmer_sm_out
         unset _shimmer_mismatches _shimmer_updated _shimmer_skipped _shimmer_updated_manifest _shimmer_manifest_changed
         unset _shimmer_eval_mode _shimmer_queue _shimmer_seen_targets _shimmer_is_sourced _shimmer_arg
         unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
         unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
         unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck
         unset _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_abbrev_cksum _shimmer_paused_resp
-        unset -f _shimmer_now _shimmer_diff
+        unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta
         return 1 2>/dev/null || exit 1
       elif test "${_shimmer_mode}" = "auto-update"; then
         _shimmer_updated="${_shimmer_updated}  - ${_shimmer_rel} (updated signature: ${_shimmer_curr_sig})\n"
@@ -359,8 +406,8 @@ ${_shimmer_target}
           case "${_shimmer_paused_resp}" in
             "" | [Yy] | [Yy][Ee][Ss]) ;;
             *)
-              unset _shimmer_seen_targets
-              unset -f _shimmer_now _shimmer_diff
+              unset _shimmer_seen_targets _shimmer_sm_file _shimmer_sm_out
+              unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta
               return 1 2>/dev/null || exit 1
               ;;
           esac
@@ -439,7 +486,7 @@ fi
 # Clean session teardown
 unset _shimmer_manifest_dir _shimmer_manifest_file _shimmer_manifest_cksum_file
 unset _shimmer_mode _shimmer_debug _shimmer_max_cksum _shimmer_can_update _shimmer_has_hires
-unset _shimmer_stat_flag _shimmer_stat_fmt
+unset _shimmer_stat_flag _shimmer_stat_fmt _shimmer_sm_file _shimmer_sm_out
 unset _shimmer_mismatches _shimmer_updated _shimmer_skipped _shimmer_updated_manifest _shimmer_manifest_changed
 unset _shimmer_t_cksum_start _shimmer_t_cksum_end _shimmer_t_load_sum _shimmer_cksum_dur _shimmer_load_dur _shimmer_total_ns _shimmer_total_dur
 unset _shimmer_eval_mode _shimmer_queue _shimmer_seen_targets _shimmer_is_sourced _shimmer_arg _shimmer_sorted_queue _shimmer_sort_args _shimmer_bname _shimmer_pre_hook_path _shimmer_target_status
@@ -447,4 +494,4 @@ unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
 unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
 unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck
 unset _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_abbrev_cksum _shimmer_paused_resp
-unset -f _shimmer_now _shimmer_diff
+unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta
