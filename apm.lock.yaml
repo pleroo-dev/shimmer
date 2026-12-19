@@ -1,0 +1,668 @@
+lockfile_version: '4'
+apm_version: 1.0.0
+manifest_targets:
+- antigravity
+- copilot
+dependencies:
+- repo_url: affaan-m/ecc
+  materialization_repo_url: affaan-m/ECC
+  name: strategic-compact
+  host: github.com
+  resolved_commit: 794513ac4b188d2bca645a9e44e258c89c8ba92e
+  version: unknown
+  virtual_path: skills/strategic-compact
+  is_virtual: true
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/strategic-compact
+  - .agents/skills/strategic-compact/LICENSE
+  - .agents/skills/strategic-compact/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/strategic-compact/LICENSE: sha256:326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2
+    .agents/skills/strategic-compact/SKILL.md: sha256:1c3be090bffc100e31d185196cff0eb7075a877523cf41c19d781baca65b219f
+  content_hash: sha256:c74f77eaab615790055da6814966edab13287ecf731efbae91369e3d31031564
+  carried_licenses:
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2
+- repo_url: bhumitschaudhry/slopnought
+  name: slopnought-audit
+  host: github.com
+  resolved_commit: 6dafeb86a27ba5453c376cc5888501c91301f02b
+  version: unknown
+  virtual_path: skills/slopnought-audit
+  is_virtual: true
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/slopnought-audit
+  - .agents/skills/slopnought-audit/LICENSE
+  - .agents/skills/slopnought-audit/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/slopnought-audit/LICENSE: sha256:1cd5af8feec11cf1b6d919706051e3f459eb73fcd4875cf0100dd2af89c9b0e3
+    .agents/skills/slopnought-audit/SKILL.md: sha256:cabd8523cf430cc0054be71f737716f708407229dc06422e7ef13ad1d31b861f
+  content_hash: sha256:716e801ea3a5c8ef91a8223d3c11dfad1772c3010b56e16e54b9d5a011ae514a
+  carried_licenses:
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:1cd5af8feec11cf1b6d919706051e3f459eb73fcd4875cf0100dd2af89c9b0e3
+- repo_url: dietrichgebert/ponytail
+  materialization_repo_url: DietrichGebert/ponytail
+  name: ponytail-audit
+  host: github.com
+  resolved_commit: c01848810e995f356b91dfcf5d1d24fa8c5dda67
+  version: unknown
+  virtual_path: skills/ponytail-audit
+  is_virtual: true
+  package_type: claude_skill
+  deployed_files:
+  - .agents/skills/ponytail-audit
+  - .agents/skills/ponytail-audit/LICENSE
+  - .agents/skills/ponytail-audit/SKILL.md
+  deployed_file_hashes:
+    .agents/skills/ponytail-audit/LICENSE: sha256:fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab
+    .agents/skills/ponytail-audit/SKILL.md: sha256:2b3223a02c386d1263e1b08343cb8eb3a53e444cdafb1d79e26c8ec2a8fcad28
+  content_hash: sha256:d42624701c82bb128c4718f3117fa07bedad906883eda8a864b1b5d1141aa672
+  carried_licenses:
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab
+- repo_url: fission-ai/openspec
+  materialization_repo_url: Fission-AI/openspec
+  name: openspec
+  host: github.com
+  resolved_commit: b63cc4fb9a9c57b3685d2189113107eefca8ffcb
+  version: unknown
+  virtual_path: skills
+  is_virtual: true
+  package_type: skill_bundle
+  deployed_files:
+  - .agents/skills/openspec
+  - .agents/skills/openspec-apply-change
+  - .agents/skills/openspec-apply-change/LICENSE
+  - .agents/skills/openspec-apply-change/SKILL.md
+  - .agents/skills/openspec-archive-change
+  - .agents/skills/openspec-archive-change/LICENSE
+  - .agents/skills/openspec-archive-change/SKILL.md
+  - .agents/skills/openspec-bulk-archive-change
+  - .agents/skills/openspec-bulk-archive-change/LICENSE
+  - .agents/skills/openspec-bulk-archive-change/SKILL.md
+  - .agents/skills/openspec-continue-change
+  - .agents/skills/openspec-continue-change/LICENSE
+  - .agents/skills/openspec-continue-change/SKILL.md
+  - .agents/skills/openspec-explore
+  - .agents/skills/openspec-explore/LICENSE
+  - .agents/skills/openspec-explore/SKILL.md
+  - .agents/skills/openspec-ff-change
+  - .agents/skills/openspec-ff-change/LICENSE
+  - .agents/skills/openspec-ff-change/SKILL.md
+  - .agents/skills/openspec-new-change
+  - .agents/skills/openspec-new-change/LICENSE
+  - .agents/skills/openspec-new-change/SKILL.md
+  - .agents/skills/openspec-onboard
+  - .agents/skills/openspec-onboard/LICENSE
+  - .agents/skills/openspec-onboard/SKILL.md
+  - .agents/skills/openspec-propose
+  - .agents/skills/openspec-propose/LICENSE
+  - .agents/skills/openspec-propose/SKILL.md
+  - .agents/skills/openspec-sync-specs
+  - .agents/skills/openspec-sync-specs/LICENSE
+  - .agents/skills/openspec-sync-specs/SKILL.md
+  - .agents/skills/openspec-update-change
+  - .agents/skills/openspec-update-change/LICENSE
+  - .agents/skills/openspec-update-change/SKILL.md
+  - .agents/skills/openspec-verify-change
+  - .agents/skills/openspec-verify-change/LICENSE
+  - .agents/skills/openspec-verify-change/SKILL.md
+  - .agents/skills/openspec/LICENSE
+  - .agents/skills/openspec/SKILL.md
+  - .agents/skills/openspec/references/answers.md
+  - .agents/skills/openspec/references/project-config.md
+  - .agents/skills/openspec/references/where-things-stand.md
+  deployed_file_hashes:
+    .agents/skills/openspec-apply-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-apply-change/SKILL.md: sha256:db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64
+    .agents/skills/openspec-archive-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-archive-change/SKILL.md: sha256:f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0
+    .agents/skills/openspec-bulk-archive-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-bulk-archive-change/SKILL.md: sha256:3c0f601b335dca8fbe2be006708d2cb5a884706a3f3f92d59b7f747c7f4dda70
+    .agents/skills/openspec-continue-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-continue-change/SKILL.md: sha256:fefdb1d0bf284b22dc7dac270a110b083a905d49d0a9b4e998620c65ced98710
+    .agents/skills/openspec-explore/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-explore/SKILL.md: sha256:a112b3b8739af80a36c27b678f0d0ebfaa9e55794729b663d7ba5b8c5a59d211
+    .agents/skills/openspec-ff-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-ff-change/SKILL.md: sha256:529ca0f084e7081d63f37d1f7f350267e459c0fd2f0aeddba552f153d918268d
+    .agents/skills/openspec-new-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-new-change/SKILL.md: sha256:914c8202a299e391b8b29f8e9a9c025e0e8cc9b50f152b8a25a53576ec26202e
+    .agents/skills/openspec-onboard/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-onboard/SKILL.md: sha256:f72abc4d4b5ea2ed4f278e2e11389318798843eee59ad4c1471ace008a286f38
+    .agents/skills/openspec-propose/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-propose/SKILL.md: sha256:b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992
+    .agents/skills/openspec-sync-specs/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-sync-specs/SKILL.md: sha256:282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4
+    .agents/skills/openspec-update-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-update-change/SKILL.md: sha256:1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a
+    .agents/skills/openspec-verify-change/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec-verify-change/SKILL.md: sha256:dcb3bf9c19835f269e3df8009dc7c57baa9a5652cea5edef4a65c4b2814f086c
+    .agents/skills/openspec/LICENSE: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+    .agents/skills/openspec/SKILL.md: sha256:3efb997a866ba916c340a5e2f24ed7b9d0576460e13658849c8cb05d51ca6885
+    .agents/skills/openspec/references/answers.md: sha256:859b359660cfad7f8fe3a365ee382428f4ee11e64ad4f65aa3ea891f91962de2
+    .agents/skills/openspec/references/project-config.md: sha256:e34469441c3b325a5d62378502a15970ff702e09c013427032a152fa8a76e3e9
+    .agents/skills/openspec/references/where-things-stand.md: sha256:7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371
+  content_hash: sha256:2ae14592a4502fd20c919896c5f96a924957a10e2c1570d68ce27171ea95ceb5
+  skill_paths:
+    openspec: openspec
+    openspec-apply-change: openspec-apply-change
+    openspec-archive-change: openspec-archive-change
+    openspec-bulk-archive-change: openspec-bulk-archive-change
+    openspec-continue-change: openspec-continue-change
+    openspec-explore: openspec-explore
+    openspec-ff-change: openspec-ff-change
+    openspec-new-change: openspec-new-change
+    openspec-onboard: openspec-onboard
+    openspec-propose: openspec-propose
+    openspec-sync-specs: openspec-sync-specs
+    openspec-update-change: openspec-update-change
+    openspec-verify-change: openspec-verify-change
+  carried_licenses:
+  - path: LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-apply-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-archive-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-bulk-archive-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-continue-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-explore/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-ff-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-new-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-onboard/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-propose/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-sync-specs/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-update-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec-verify-change/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+  - path: openspec/LICENSE
+    source: LICENSE
+    hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+deployments:
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-apply-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-apply-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-apply-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:db257a5123c9552bbc37da1c16bbfd388111d3e11c967d7b734aa05216e08e64
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-archive-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-archive-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-archive-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:f640747037f784e5efea61d85e6110339035480944513b50ff92301eb97e08c0
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-bulk-archive-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-bulk-archive-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-bulk-archive-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:3c0f601b335dca8fbe2be006708d2cb5a884706a3f3f92d59b7f747c7f4dda70
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-continue-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-continue-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-continue-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:fefdb1d0bf284b22dc7dac270a110b083a905d49d0a9b4e998620c65ced98710
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-explore
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-explore/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-explore/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:a112b3b8739af80a36c27b678f0d0ebfaa9e55794729b663d7ba5b8c5a59d211
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-ff-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-ff-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-ff-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:529ca0f084e7081d63f37d1f7f350267e459c0fd2f0aeddba552f153d918268d
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-new-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-new-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-new-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:914c8202a299e391b8b29f8e9a9c025e0e8cc9b50f152b8a25a53576ec26202e
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-onboard
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-onboard/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-onboard/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:f72abc4d4b5ea2ed4f278e2e11389318798843eee59ad4c1471ace008a286f38
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-propose
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-propose/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-propose/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:b293df391b46cc3f8e2de010d87ba6798e6a63bef90436daf6d4469f7b7e9992
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-sync-specs
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-sync-specs/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-sync-specs/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:282d66a928e6548bb70436e3dee129410a4b4a676a614934da84bda1a054a7e4
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-update-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-update-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-update-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:1351cbf78f8662eeab888848a0f210ebddcb0bb3bbf7a94a978b4f93bff9fa6a
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-verify-change
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-verify-change/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec-verify-change/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:dcb3bf9c19835f269e3df8009dc7c57baa9a5652cea5edef4a65c4b2814f086c
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:2351e1e9ba9604dfdd59e4fe588bbe98ee227057094ba72be40b94357d6fcbb2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:3efb997a866ba916c340a5e2f24ed7b9d0576460e13658849c8cb05d51ca6885
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec/references/answers.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:859b359660cfad7f8fe3a365ee382428f4ee11e64ad4f65aa3ea891f91962de2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec/references/project-config.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:e34469441c3b325a5d62378502a15970ff702e09c013427032a152fa8a76e3e9
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/openspec/references/where-things-stand.md
+  runtime: null
+  scope: project
+  owners:
+  - fission-ai/openspec/skills
+  active_owner: fission-ai/openspec/skills
+  content_hash: sha256:7abd5d2b62a3818a7a8e920d2207e609150564b7fd9c26043e922463380f8371
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/ponytail-audit
+  runtime: null
+  scope: project
+  owners:
+  - dietrichgebert/ponytail/skills/ponytail-audit
+  active_owner: dietrichgebert/ponytail/skills/ponytail-audit
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/ponytail-audit/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - dietrichgebert/ponytail/skills/ponytail-audit
+  active_owner: dietrichgebert/ponytail/skills/ponytail-audit
+  content_hash: sha256:fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/ponytail-audit/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - dietrichgebert/ponytail/skills/ponytail-audit
+  active_owner: dietrichgebert/ponytail/skills/ponytail-audit
+  content_hash: sha256:2b3223a02c386d1263e1b08343cb8eb3a53e444cdafb1d79e26c8ec2a8fcad28
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/slopnought-audit
+  runtime: null
+  scope: project
+  owners:
+  - bhumitschaudhry/slopnought/skills/slopnought-audit
+  active_owner: bhumitschaudhry/slopnought/skills/slopnought-audit
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/slopnought-audit/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - bhumitschaudhry/slopnought/skills/slopnought-audit
+  active_owner: bhumitschaudhry/slopnought/skills/slopnought-audit
+  content_hash: sha256:1cd5af8feec11cf1b6d919706051e3f459eb73fcd4875cf0100dd2af89c9b0e3
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/slopnought-audit/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - bhumitschaudhry/slopnought/skills/slopnought-audit
+  active_owner: bhumitschaudhry/slopnought/skills/slopnought-audit
+  content_hash: sha256:cabd8523cf430cc0054be71f737716f708407229dc06422e7ef13ad1d31b861f
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/strategic-compact
+  runtime: null
+  scope: project
+  owners:
+  - affaan-m/ecc/skills/strategic-compact
+  active_owner: affaan-m/ecc/skills/strategic-compact
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/strategic-compact/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - affaan-m/ecc/skills/strategic-compact
+  active_owner: affaan-m/ecc/skills/strategic-compact
+  content_hash: sha256:326146379f01bb137c0a5d3c54770c1aa31076705c8b88a7f6b26a460f6221b2
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/strategic-compact/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - affaan-m/ecc/skills/strategic-compact
+  active_owner: affaan-m/ecc/skills/strategic-compact
+  content_hash: sha256:1c3be090bffc100e31d185196cff0eb7075a877523cf41c19d781baca65b219f

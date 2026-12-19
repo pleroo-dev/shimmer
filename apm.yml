@@ -1,0 +1,17 @@
+
+author: Mark Stafford
+dependencies:
+  apm:
+    - bhumitschaudhry/slopnought/skills/slopnought-audit
+    - DietrichGebert/ponytail/skills/ponytail-audit
+    - Fission-AI/openspec/skills
+    - affaan-m/ECC/skills/strategic-compact
+  mcp: []
+description: APM project for 19
+includes: auto
+name: '19'
+scripts: {}
+targets:
+  - antigravity
+  - copilot
+version: 1.0.0

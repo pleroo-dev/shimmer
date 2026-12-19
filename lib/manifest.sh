@@ -92,23 +92,41 @@ manifest__compute_sig() {
   return 0
 }
 
-# @description Resolves a symlink by one hop without following nested symlinks.
-# @arg $1 string Path to symlink
-# @return 0 on success emitting canonical one-hop path, 1 on failure
-_manifest__resolve_hop() {
-  _mrh_link="${1}"
-  _mrh_raw="$(readlink "${_mrh_link}" 2>/dev/null || true)"
-  test -n "${_mrh_raw}" || return 1
-  case "${_mrh_raw}" in
-    /*) _mrh_full="${_mrh_raw}" ;;
-    *) _mrh_full="${_mrh_link%/*}/${_mrh_raw}" ;;
-  esac
-  _mrh_dir="$(cd "${_mrh_full%/*}" 2>/dev/null && pwd -P)" || return 1
-  printf '%s/%s\n' "${_mrh_dir}" "${_mrh_full##*/}"
-  return 0
-}
+# @description Publishes a complete target-bound session manifest.
+manifest__publish() (
+  _mp_file="$1"
+  _mp_payload="$2"
+  if test -L "${_mp_file}" || { test -e "${_mp_file}" && ! test -f "${_mp_file}"; }; then
+    log__err "Not a regular manifest destination: ${_mp_file}"
+    return 1
+  fi
+  _mp_tmp="$(mktemp "${_mp_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_mp_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  _mp_ck="$(printf '%s' "${_mp_payload}" | cksum)" || return 1
+  {
+    printf '#shimmer-manifest-v1\t%s\n' "${_mp_ck%% *}" &&
+      printf '%s' "${_mp_payload}"
+  } >"${_mp_tmp}" && mv -f "${_mp_tmp}" "${_mp_file}"
+)
 
-# @description Compiles session manifest and sidecar cksum for managed symlinks.
+# @description Emits prior link and target pairs only from a verified, target-bound snapshot.
+manifest__ownership() (
+  _mo_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
+  test -f "${_mo_file}" || return 0
+  _mo_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-ownership.XXXXXX")" || return 1
+  trap 'rm -f "${_mo_snapshot}"' EXIT
+  cat "${_mo_file}" >"${_mo_snapshot}" || return 1
+  IFS= read -r _mo_header <"${_mo_snapshot}" || return 0
+  case "${_mo_header}" in '#shimmer-manifest-v1	'*) ;; *) return 0 ;; esac
+  _mo_ck="$(tail -n +2 "${_mo_snapshot}" | cksum)" || return 1
+  test "${_mo_header#*'	'}" = "${_mo_ck%% *}" || return 0
+  test "$(sed -n '2p' "${_mo_snapshot}")" = '#type	real_path	spec_data	link_path' || return 0
+  test "$(sed -n '3p' "${_mo_snapshot}")" = "#target	$1" || return 0
+  awk -F '\t' '($1 == "P" || $1 == "B") && NF == 4 { print $4 "\t" $2 }' "${_mo_snapshot}"
+)
+
+# @description Compiles and publishes a session manifest for managed symlinks.
 # @arg $1 string Target directory
 # @arg $2 string Source directory
 # @arg $3 string State directory
@@ -123,15 +141,14 @@ manifest__compile() {
   _m_dir="${SHIMMER_MANIFEST_DIR:-${_state_dir}/shimmer}"
   test -d "${_m_dir}" || mkdir -p "${_m_dir}"
   _m_file="${_m_dir}/manifest.tsv"
-  _h_file="${_m_dir}/manifest.cksum"
-
   _entries="#type	real_path	spec_data	link_path
+#target	${_tgt_dir}
 "
 
   # Resolve sources for checking ownership
   _known_sources=""
   if command -v source__read >/dev/null 2>&1; then
-    source__read ""
+    source__read "" || return 1
     _known_sources="${SOURCE__ACTIVE_SOURCES}"
   fi
   if test -z "${_known_sources}" && test -n "${_src_dir}"; then
@@ -143,7 +160,9 @@ manifest__compile() {
 
   for _cat in profile.d bin; do
     _cat_dir="${_tgt_dir}/${_cat}"
-    test -d "${_cat_dir}" || continue
+    if test ! -d "${_cat_dir}" || test -L "${_cat_dir}"; then
+      continue
+    fi
     _type_code="B"
     test "${_cat}" = "profile.d" && _type_code="P"
 
@@ -154,7 +173,7 @@ manifest__compile() {
         */load-manifest.sh | *--load-manifest.sh) continue ;;
       esac
 
-      _hop_tgt="$(_manifest__resolve_hop "${_item}" || true)"
+      _hop_tgt="$(_link__resolve_hop "${_item}" || true)"
       _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"
 
       _is_owned=0
@@ -228,8 +247,5 @@ ${_cat_items}
 EOF
   done
 
-  printf '%s' "${_entries}" >"${_m_file}"
-  _manifest_ck="$(cksum "${_m_file}" 2>/dev/null)"
-  printf '%s\n' "${_manifest_ck%% *}" >"${_h_file}"
-  return 0
+  manifest__publish "${_m_file}" "${_entries}"
 }

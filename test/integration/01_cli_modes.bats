@@ -21,7 +21,7 @@ teardown() {
   [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
   [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
-  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum" ]
+  manifest_verify_snapshot "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
 }
 
 @test "modal verbs apply, cksum, remove, rm, r are recognized" {
@@ -35,7 +35,7 @@ teardown() {
   run ./bin/shimmer cksum
   [ "$status" -eq 0 ]
   [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
-  [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum" ]
+  manifest_verify_snapshot "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
 
   run ./bin/shimmer rm
   [ "$status" -eq 0 ]
@@ -68,6 +68,17 @@ teardown() {
   run ./bin/shimmer -m apply -t "${TEST_DIR}/custom3" bin
   [ "$status" -eq 0 ]
   [ -d "${TEST_DIR}/custom3/bin" ]
+}
+
+@test "a new relative target resolves correctly through a symlinked parent" {
+  cd "${SANDBOX}"
+  mkdir "${TEST_DIR}/physical"
+  ln -s "${TEST_DIR}/physical" target-parent
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer apply --target-dir=target-parent/new bin
+  [ "$status" -eq 0 ]
+  [ -L "${TEST_DIR}/physical/new/bin/foo-thang" ]
+  [ "$(realpath "${TEST_DIR}/physical/new/bin/foo-thang")" = "${SANDBOX}/foo/bin/foo-thang" ]
 }
 
 @test "category operands follow options and restrict processing" {

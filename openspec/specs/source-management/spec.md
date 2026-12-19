@@ -8,85 +8,92 @@ Manages persistent package source directories in sources.list, supporting direct
 
 ### Requirement: Persistent Sources Configuration File
 
-Configured package source directories SHALL be resolved preferentially from
-`${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer/sources.list` when present, falling
-back to `${STATE_DIR}/shimmer/sources.list`. The configuration file SHALL support
-section headers `[sources]` and `[aliases]`, ignoring comments and blank lines.
-Each entry under `[sources]` SHALL support `path=<path>` (with `~` expanding to `${HOME}`)
-and optional attributes `sequence=<int>` (default `50`) and `prefix=<string>`.
+Shimmer SHALL prefer `${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer/sources.list`, falling back to `${STATE_DIR}/shimmer/sources.list`. It SHALL support `[sources]`, `[aliases]`, comments, blank lines, `path=`, `sequence=` (default `50`), and `prefix=` (alias `as`). An omitted prefix SHALL use `<parent>-<basename>` from the canonical path, or `<basename>` for a root child. Commands SHALL share registry parsing. Written paths MUST round-trip unchanged; delimiters in quoted values are literal.
 
 #### Scenario: Reading configured sources
 - **WHEN** `sources.list` contains multiple realpath entries
-- **THEN** each non-empty entry is processed as an active package source root directory
+- **THEN** each non-empty entry is processed as an active package source root
 
 #### Scenario: Handling blank lines or whitespace
 - **WHEN** `sources.list` contains blank lines or trailing whitespace
-- **THEN** blank lines and trailing whitespace are ignored during source resolution
+- **THEN** they are ignored outside values
 
 #### Scenario: Reading declarative sources configuration
 - **WHEN** `${XDG_CONFIG_HOME}/shimmer/sources.list` contains a `[sources]` section
-- **THEN** each entry is parsed for `path`, optional `sequence`, and optional `prefix` attributes
+- **THEN** each entry is parsed for its path, sequence, and prefix
+- **AND** an explicit `prefix` (or `as`) is distinguished from an inferred prefix for link naming
 
 #### Scenario: Fallback to legacy state sources list
-- **WHEN** `${XDG_CONFIG_HOME}/shimmer/sources.list` is missing and `${STATE_DIR}/shimmer/sources.list` exists
-- **THEN** entries are read as newline-delimited paths with default `sequence=50`
+- **WHEN** the configuration registry is missing and the legacy state registry exists
+- **THEN** legacy flat entries are read as newline-delimited paths with default `sequence=50` and inferred prefixes
 
 #### Scenario: Handling tilde expansion in paths
-- **WHEN** a source path entry starts with `~/`
-- **THEN** `~` is expanded to `${HOME}` before resolving directory realpaths
+- **WHEN** a path is `~` or starts with `~/`
+- **THEN** `~` expands to `${HOME}` before directory canonicalization
+
+#### Scenario: Inferring a prefix from the canonical source path
+- **WHEN** an entry resolves to `/work/tools` and omits `prefix` and `as`
+- **THEN** its active prefix is `work-tools`
+
+#### Scenario: Inferring a prefix for a root child
+- **WHEN** an entry resolves to `/opt` and omits `prefix` and `as`
+- **THEN** its active prefix is `opt`
+
+#### Scenario: Round-tripping a path with a comma
+- **WHEN** `dir add` registers an existing directory with a comma in its name
+- **THEN** list and apply use that exact directory, and `dir rm` removes its exact entry
 
 ### Requirement: Directory Addition
 
-The CLI SHALL support `shimmer dir add` (and alias `shimmer dir a`) to validate,
-canonicalize, deduplicate, and persist source directories. Positional arguments
-without keys SHALL be inferred as `path=<val>`, and explicit attributes
-(`path=`, `sequence=`, `prefix=`) SHALL be parsed and written to `sources.list`.
-If `sources.list` is in legacy flat format without section headers, it SHALL be
-upgraded to include `[sources]` before appending entries.
+`shimmer dir add` (alias `dir a`) SHALL validate and canonicalize the entire batch before modifying `sources.list`. It SHALL infer positional paths, support explicit `path=`, `sequence=`, and `prefix=`, deduplicate by exact canonical path, and upgrade flat registries to `[sources]` when adding entries. A validated batch SHALL be persisted together before apply.
 
 #### Scenario: Successfully adding a source directory
-- **WHEN** `shimmer dir add /path/to/pkgs` is invoked with a valid directory
-- **THEN** the canonical `realpath` of `/path/to/pkgs` is appended to `sources.list` and apply mode is executed immediately
+- **WHEN** `shimmer dir add /path/to/pkgs` is invoked for a valid directory
+- **THEN** its canonical path is appended and apply runs
 
 #### Scenario: Adding multiple source directories
-- **WHEN** `shimmer dir add /path/to/pkgs1 /path/to/pkgs2` is invoked
-- **THEN** all valid directories are appended to `sources.list` before apply mode is executed
+- **WHEN** two valid directories are passed in one invocation
+- **THEN** both are persisted before apply runs
 
 #### Scenario: Idempotent addition of existing source
-- **WHEN** `shimmer dir add /path/to/existing` is invoked and the directory is already in `sources.list`
-- **THEN** `sources.list` is not duplicated and apply mode proceeds
+- **WHEN** an already registered canonical path is added again
+- **THEN** the entry is not duplicated and apply proceeds
 
 #### Scenario: Error when adding non-existent directory
-- **WHEN** `shimmer dir add /nonexistent/path` is invoked
-- **THEN** an error message is emitted to `stderr`, `sources.list` is unchanged, and the command exits with a non-zero status
+- **WHEN** any directory in the batch is invalid, including one after a valid directory
+- **THEN** the command reports the invalid entry and exits non-zero without changing the registry or running apply
 
 #### Scenario: Adding directory with positional path inference
-- **WHEN** `shimmer dir add /path/to/pkgs` is invoked
-- **THEN** it is saved to the active sources file with default `sequence=50` and apply mode is executed
+- **WHEN** a valid directory is passed without keys or attributes
+- **THEN** it is saved with default `sequence=50` and apply runs
 
 #### Scenario: Adding directory with explicit sequence and prefix attributes
-- **WHEN** `shimmer dir add ~/work/tools sequence=10 prefix=work` (or shorthands `s=10 P=work`) is invoked
-- **THEN** the entry is saved to the active sources file with `path`, `sequence=10`, and `prefix=work`
+- **WHEN** `shimmer dir add ~/work/tools sequence=10 prefix=work` is used, including with supported attribute aliases
+- **THEN** the entry persists the canonical path and the specified sequence and prefix
 
 #### Scenario: Migrating legacy flat sources list on add
-- **WHEN** `shimmer dir add /path/to/new` is invoked on an existing flat `sources.list` file without section headers
-- **THEN** the file is structured with `[sources]` and the new entry is appended as `path=/canonical/path ...`
+- **WHEN** a valid new directory is added to a flat registry
+- **THEN** the previous entries are retained under `[sources]` and the new entry is appended
+
+#### Scenario: Adding a path that prefixes another source path
+- **WHEN** `source-one` is registered and the sibling `source` is added
+- **THEN** both canonical paths are registered separately
 
 ### Requirement: Directory Removal
 
-The CLI SHALL support `shimmer dir remove <path>...` (and aliases `shimmer dir rm` and `shimmer dir r`) to remove source roots from `sources.list` and automatically apply symlink updates to prune orphaned links. Removal matching SHALL expand leading `~` and `~/` in stored paths to match canonical paths.
+`shimmer dir remove <path>...` (aliases `dir rm` and `dir r`) SHALL match exact canonical paths using the same registry grammar as addition and discovery. It SHALL preserve unrelated entries and run apply to prune owned links originating from removed sources.
 
 #### Scenario: Successfully removing a source directory
-- **WHEN** `shimmer dir rm /path/to/pkgs` is invoked and the canonical path exists in `sources.list`
-- **THEN** the entry is removed from `sources.list` and apply mode is executed to prune owned symlinks originating from that directory
+- **WHEN** `shimmer dir rm /path/to/pkgs` matches a registered canonical path
+- **THEN** that entry is removed and apply prunes its owned orphan links
 
 #### Scenario: Removing an unconfigured source directory
-- **WHEN** `shimmer dir rm /path/to/unconfigured` is invoked
-- **THEN** `sources.list` remains unchanged, a warning or notification is emitted, and apply mode executes cleanly
+- **WHEN** `shimmer dir rm /path/to/unconfigured` finds no match
+- **THEN** the registry remains unchanged, a notice is emitted, and apply executes
 
 #### Scenario: Removing a source stored with tilde prefix
-- **WHEN** `sources.list` contains `path=~/my-tools` and `shimmer dir rm ~/my-tools` or `shimmer dir rm /absolute/path/to/my-tools` is invoked
-- **THEN** the matching entry is removed from `sources.list`
+- **WHEN** the registry contains `path=~/my-tools` and removal uses either the tilde spelling or the canonical absolute path
+- **THEN** the matching entry is removed
 
 ### Requirement: Directory Listing
 

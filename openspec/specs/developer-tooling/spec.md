@@ -32,13 +32,12 @@ shell scripts targeting POSIX compliance.
 
 ### Requirement: Shfmt Code Formatting
 
-The codebase SHALL include a task or command to run `shfmt` to ensure
-consistent POSIX shell formatting.
+The codebase SHALL provide POSIX `shfmt` formatting and check tasks for the maintained shell sources. Neither task SHALL format or check the generated `bin/shimmer` directly; its consistency SHALL be verified by comparing a fresh build.
 
 #### Scenario: Verifying shell formatting
 
-- **WHEN** shfmt is executed in check mode against `bin/shimmer`
-- **THEN** it reports zero formatting discrepancies
+- **WHEN** the shell formatting check runs
+- **THEN** it checks maintained library, loader, and build-script sources without modifying or formatting the standalone bundle
 
 ### Requirement: Bats Unit and Integration Testing
 
@@ -116,36 +115,32 @@ and multi-shell container verification.
 
 ### Requirement: Multi-Shell Container Matrix Verification
 
-The project SHALL provide a containerized multi-shell verification task `ci::docker`
-using `alganet/shell-versions:all` and static `mise` to execute Bats tests across POSIX
-shells built via `Dockerfile.ci` (symlinked as `Dockerfile`). The task SHALL support
-config-driven reference comparison and shell pattern filtering overridable via
-environment variables and CLI arguments.
+The project SHALL provide `ci::docker` using `alganet/shell-versions:all` and static `mise` to execute Bats against POSIX shells. `Dockerfile` SHALL point to the tracked `Dockerfile.ci` with matching case. The matrix SHALL support the existing environment overrides and CLI shell filter.
 
 #### Scenario: Running default multi-shell verification
 
 - **WHEN** `mise run ci::docker` is executed
-- **THEN** the test container builds and executes Bats across shells matching `SHIMMER_SHELL_MATCH`, comparing TAP outputs against `SHIMMER_SHELL_COMPARE`
+- **THEN** the container builds and the matrix runs Bats using `SHIMMER_SHELL_MATCH` and `SHIMMER_SHELL_COMPARE` when set
 
 #### Scenario: Executing multi-shell matrix via concurrent shards
 
-- **WHEN** `mise run ci::docker` is executed
-- **THEN** it executes across 4 concurrent subtask shards (`bash`, `dash`, `ksh`, `yash`) honoring `MISE_JOBS`
+- **WHEN** the default matrix runs without a custom filter
+- **THEN** its Bash, Dash, Ksh, and Yash shards honor `MISE_JOBS`
 
 #### Scenario: Building container via symlinked Dockerfile
 
-- **WHEN** Docker builds the test image via `Dockerfile` or `Dockerfile.ci`
-- **THEN** the image builds successfully with static mise and pre-cached Bats
+- **WHEN** Docker builds via `Dockerfile` or `Dockerfile.ci` on a case-sensitive checkout
+- **THEN** it resolves the same definition with static mise and pre-cached Bats
 
 #### Scenario: Overriding shell matching pattern via CLI argument
 
 - **WHEN** `mise run ci::docker -- --match "bash*"` is executed
-- **THEN** only shells matching `bash*` are evaluated against the reference shell
+- **THEN** only matching Bash shells are evaluated against the reference shell
 
 #### Scenario: Overriding reference comparison shell via environment variable
 
 - **WHEN** `SHIMMER_SHELL_COMPARE=/opt/bash_5.3/bin/bash mise run ci::docker` is executed
-- **THEN** `/opt/bash_5.3/bin/bash` is used as the reference shell for output comparisons
+- **THEN** the matrix uses that Bash as its reference
 
 ### Requirement: Runner Environment Profiling
 
@@ -196,19 +191,28 @@ compliance, and OpenSpec alignment.
 
 ### Requirement: Automated GitHub Actions CI Workflow
 
-The repository SHALL define an automated CI workflow at
-`.github/workflows/ci.yml` that executes on pull requests and pushes to `main`,
-installing tools via `jdx/mise-action` and executing `mise run ci`.
+The repository SHALL define automated CI for pull requests and pushes to `main`, installing its tools via `jdx/mise-action` and a published OpenSpec package, then executing `mise run ci`. CI MUST check the tracked bundle against a fresh build before any verification task that can replace the bundle.
 
 #### Scenario: Running CI on pull request
 
 - **WHEN** a pull request targeting `main` is opened or updated
-- **THEN** GitHub Actions runs the workflow and verifies all checks pass
+- **THEN** the workflow installs a usable OpenSpec CLI and runs project verification
+
+#### Scenario: Detecting a stale committed bundle
+
+- **WHEN** the tracked `bin/shimmer` differs from a fresh build
+- **THEN** CI reports the drift and fails before any task can mask it by rebuilding in place
 
 ### Requirement: Modular Executable Bundling Build Task
 
-The project configuration SHALL define a `build` task in `.mise.toml` that compiles getoptions option parsers and bundles modular library files from `lib/` (including `lib/main.sh`) into the standalone executable `bin/shimmer`.
+The `.mise.toml` `build` task SHALL embed the getoptions parsers and bundle `lib/` modules, including `lib/main.sh`, into the tracked, executable `bin/shimmer`. Identical inputs SHALL produce identical output bytes whether or not `shfmt` is installed.
 
 #### Scenario: Building standalone shimmer executable
+
 - **WHEN** a contributor executes `mise run build`
-- **THEN** option parsers are embedded and library modules are concatenated into a standalone executable at `bin/shimmer` with executable permissions
+- **THEN** the result is a self-contained executable with its interpreter header, embedded parsers, and module order intact
+
+#### Scenario: Building with and without the formatter
+
+- **WHEN** the same source files and parser inputs are built with and without `shfmt` available
+- **THEN** both builds produce byte-identical executables

@@ -57,7 +57,7 @@ teardown() {
 
   ./bin/shimmer apply
 
-  # Tamper with manifest.tsv without updating manifest.cksum
+  # Tamper with the payload without updating the embedded checksum.
   echo "P	/malicious	0:0:0	profile.d/bad" >> "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
 
   run --separate-stderr bash -c "
@@ -105,11 +105,162 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$stderr" =~ "Integrity mismatch detected and updated" ]]
 
-  # Check that manifest was updated and matches new cksum
-  ck="$(cksum "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv")"
-  ck="${ck%% *}"
-  recorded_ck="$(cat "${TEST_DIR}/home/.local/state/shimmer/manifest.cksum")"
-  [ "$ck" = "$recorded_ck" ]
+  manifest_verify_snapshot "${XDG_STATE_HOME}/shimmer/manifest.tsv"
+}
+
+@test "loader migrates a legacy pair without inventing a target binding" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  manifest_to_legacy "$manifest"
+  printf 'echo migrated\n' > "${SANDBOX}/foo/profile.d/some.lib"
+
+  export SHIMMER_INTEGRITY_MODE=auto-update SHIMMER_CI=1
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = migrated ]
+  manifest_verify_snapshot "$manifest"
+  [ "$(sed -n '3p' "$manifest")" = $'#target\t' ]
+
+  export SHIMMER_INTEGRITY_MODE=halt
+  run "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = migrated ]
+}
+
+@test "a valid sidecar cannot rescue an invalid new-format snapshot" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  printf '# altered payload\n' >> "$manifest"
+  cksum < "$manifest" | cut -d ' ' -f 1 > "${manifest%/*}/manifest.cksum"
+
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"Invalid manifest snapshot"* ]]
+}
+
+@test "a busy manifest writer leaves loader auto-update in warn mode" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  cp "$manifest" "${TEST_DIR}/before"
+  lock="${manifest%/*}/.manifest.tsv.shimmer-lock.d"
+  mkdir "$lock"
+  printf '%s\n' "$$" > "$lock/pid"
+  printf 'echo changed\n' > "${SANDBOX}/foo/profile.d/some.lib"
+
+  run ./bin/shimmer cksum
+  [ "$status" -ne 0 ]
+  export SHIMMER_INTEGRITY_MODE=auto-update SHIMMER_CI=1
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = changed ]
+  [[ "$stderr" == *"could not publish"* ]]
+  cmp "$manifest" "${TEST_DIR}/before"
+}
+
+@test "an interrupted publication keeps the previous snapshot readable" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  cp "$manifest" "${TEST_DIR}/before"
+  mkdir "${TEST_DIR}/tools"
+  cat > "${TEST_DIR}/tools/mv" <<'EOF'
+#!/bin/sh
+kill -TERM "$PPID"
+exit 1
+EOF
+  chmod +x "${TEST_DIR}/tools/mv"
+
+  run env PATH="${TEST_DIR}/tools:${PATH}" ./bin/shimmer cksum
+  [ "$status" -ne 0 ]
+  cmp "$manifest" "${TEST_DIR}/before"
+  manifest_verify_snapshot "$manifest"
+}
+
+@test "auto-update cannot replace a snapshot published during verification" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+  default_manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  cp "$default_manifest" "${TEST_DIR}/default-snapshot"
+  export TARGET_DIR="${TEST_DIR}/custom-target" SHIMMER_MANIFEST_DIR="${TEST_DIR}/custom-manifest"
+  ./bin/shimmer apply
+  export RACE_CLI="${SANDBOX}/bin/shimmer"
+  export RACE_PROFILE="${SANDBOX}/foo/profile.d/some.lib"
+  export RACE_MANIFEST="${SHIMMER_MANIFEST_DIR}/manifest.tsv"
+  export RACE_WINNER="${TEST_DIR}/winner"
+  export RACE_STAT="$(command -v stat)" RACE_PATH="${PATH}"
+  printf 'echo first-change\n' > "$RACE_PROFILE"
+  mkdir "${TEST_DIR}/tools"
+  cat > "${TEST_DIR}/tools/stat" <<'EOF'
+#!/bin/sh
+set -eu
+for arg; do
+  if test "$arg" = "$RACE_PROFILE" && ! test -f "$RACE_WINNER"; then
+    PATH="$RACE_PATH" "$RACE_CLI" cksum
+    cp "$RACE_MANIFEST" "$RACE_WINNER"
+    printf 'echo second-change\n' > "$RACE_PROFILE"
+  fi
+done
+exec "$RACE_STAT" "$@"
+EOF
+  chmod +x "${TEST_DIR}/tools/stat"
+
+  run --separate-stderr env SHIMMER_INTEGRITY_MODE=auto-update SHIMMER_CI=1 PATH="${TEST_DIR}/tools:${PATH}" \
+    "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [ "$output" = second-change ]
+  [[ "$stderr" == *"could not publish"* ]]
+  cmp "$RACE_MANIFEST" "$RACE_WINNER"
+  cmp "$default_manifest" "${TEST_DIR}/default-snapshot"
+}
+
+@test "a same-size edit with the original mtime fails content verification" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target" SHIMMER_INTEGRITY_MODE=halt
+  profile="${SANDBOX}/foo/profile.d/some.lib"
+  printf 'echo before\n' > "$profile"
+  touch -t 202601020304 "$profile"
+  ./bin/shimmer apply
+  printf 'echo change\n' > "$profile"
+  touch -t 202601020304 "$profile"
+
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -ne 0 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"Integrity mismatch"* ]]
+}
+
+@test "missing profiles are skipped without losing their signatures" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  printf 'echo later\n' > "${SANDBOX}/zee/profile.d/some.lib"
+  ./bin/shimmer apply
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  missing="${SANDBOX}/foo/profile.d/some.lib"
+  original="$(grep -F "$missing" "$manifest")"
+  rm "$missing"
+
+  for mode in warn auto-update halt; do
+    run --separate-stderr env SHIMMER_INTEGRITY_MODE="$mode" SHIMMER_CI=1 \
+      "${SHIMMER_TEST_SHELL:-sh}" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+    [[ "$stderr" == *"missing"* ]]
+    if [ "$mode" = halt ]; then
+      [ "$status" -ne 0 ]
+      [ -z "$output" ]
+    else
+      [ "$status" -eq 0 ]
+      [[ "$output" == *"later"* ]]
+    fi
+    [ "$(grep -F "$missing" "$manifest")" = "$original" ]
+    printf 'echo later-updated\n' > "${SANDBOX}/zee/profile.d/some.lib"
+  done
 }
 
 @test "debug telemetry outputs time duration when SHIMMER_DEBUG_MODE=timed" {
@@ -162,6 +313,7 @@ teardown() {
   export TARGET_DIR="${TEST_DIR}/target"
 
   ./bin/shimmer apply
+  manifest_to_legacy "${XDG_STATE_HOME}/shimmer/manifest.tsv"
 
   # Modify source file
   echo 'echo "tampered"' >> "${SANDBOX}/foo/profile.d/some.lib"

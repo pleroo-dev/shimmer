@@ -60,6 +60,9 @@ Positional Arguments:
 Session Manifest & Shell Startup:
   `shimmer` compiles a tamper-evident session manifest at:
     ${SHIMMER_MANIFEST_DIR:-<state-dir>/shimmer}/manifest.tsv
+  The checksum is embedded. Upgrade the startup loader before writing this
+  format. The upgraded loader can still read legacy manifest.cksum pairs.
+  Restore or regenerate a legacy pair before using an older loader again.
 
 Session Integrity Modes (Env: SHIMMER_INTEGRITY_MODE):
   halt         Abort session sourcing immediately on any cksum mismatch.

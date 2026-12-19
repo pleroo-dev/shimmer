@@ -5,6 +5,40 @@
 # @description Discovers package subdirectories, detects internal and external
 # collisions, and creates relative symlinks according to namespacing rules.
 
+# @description Resolves a directory path without creating missing components.
+# @arg $1 string Directory path, relative to the physical working directory
+# @return 0 on success emitting the absolute path, 1 for an unusable ancestor
+link__canonical_dir() (
+  case "$1" in
+    /*) _canonical_dir=/ ;;
+    *) _canonical_dir="$(pwd -P)" || return 1 ;;
+  esac
+  _remaining="$1"
+  while test -n "${_remaining}"; do
+    _component="${_remaining%%/*}"
+    case "${_remaining}" in
+      */*) _remaining="${_remaining#*/}" ;;
+      *) _remaining="" ;;
+    esac
+    case "${_component}" in
+      "" | .) continue ;;
+      ..)
+        _canonical_dir="${_canonical_dir%/*}"
+        _canonical_dir="${_canonical_dir:-/}"
+        ;;
+      *)
+        _next="${_canonical_dir%/}/${_component}"
+        if test -e "${_next}" || test -L "${_next}"; then
+          _canonical_dir="$(cd -P "${_next}" 2>/dev/null && pwd -P)" || return 1
+        else
+          _canonical_dir="${_next}"
+        fi
+        ;;
+    esac
+  done
+  printf '%s\n' "${_canonical_dir}"
+)
+
 # @description Computes relative path from source directory to target file/dir.
 # @arg $1 string Origin directory
 # @arg $2 string Target destination path
@@ -123,7 +157,7 @@ _link__get_sources() {
 
   # Read active sources from sources.list if available
   if command -v source__read >/dev/null 2>&1; then
-    source__read ""
+    source__read "" || return 1
     if test -n "${SOURCE__ACTIVE_SOURCES}"; then
       printf '%s' "${SOURCE__ACTIVE_SOURCES}" | sort -t'	' -k2,2n
       return 0
@@ -150,27 +184,96 @@ _link__resolve_hop() {
   test -n "${_rh_raw}" || return 1
   case "${_rh_raw}" in
     /*) _rh_full="${_rh_raw}" ;;
-    *) _rh_full="${_rh_link%/*}/${_rh_raw}" ;;
+    *)
+      case "${_rh_link}" in
+        */*) _rh_full="${_rh_link%/*}/${_rh_raw}" ;;
+        *) _rh_full="./${_rh_raw}" ;;
+      esac
+      ;;
   esac
-  _rh_dir="$(cd "${_rh_full%/*}" 2>/dev/null && pwd -P)" || return 1
-  printf '%s/%s\n' "${_rh_dir}" "${_rh_full##*/}"
+  _rh_dir="$(link__canonical_dir "${_rh_full%/*}/")" || return 1
+  printf '%s/%s\n' "${_rh_dir%/}" "${_rh_full##*/}"
   return 0
 }
+
+# @description Rejects categories that are not direct, non-symlink target children.
+_link__check_category() {
+  case "$2" in
+    "" | . | .. | */*)
+      log__err "Invalid target category: $2"
+      return 1
+      ;;
+  esac
+  if test -L "$1/$2" || { test -e "$1/$2" && ! test -d "$1/$2"; }; then
+    log__err "Target category is not a directory owned by the target: $1/$2"
+    return 1
+  fi
+}
+
+# @description Rejects paths that cannot be represented in the link plan.
+_link__check_plan_path() {
+  case "$1" in
+    *'	'* | *'
+'*)
+      log__err "Link plan paths must not contain tabs or newlines: $1"
+      return 1
+      ;;
+  esac
+}
+
+# @description Tests whether a symlink points into a source or matches a trusted prior pair.
+_link__is_owned() (
+  test -L "$1" || return 1
+  _owned_hop="$(_link__resolve_hop "$1")" || _owned_hop=""
+  _owned_real="$(realpath "$1" 2>/dev/null)" || _owned_real=""
+  while IFS='	' read -r _owned_root _owned_attrs; do
+    test -n "${_owned_root}" || continue
+    case "${_owned_hop}" in "${_owned_root}"/*) return 0 ;; esac
+    case "${_owned_real}" in "${_owned_root}"/*) return 0 ;; esac
+  done <<EOF
+$2
+EOF
+  if test -n "${3:-}"; then
+    while IFS='	' read -r _owned_link _owned_target; do
+      test "$1" = "$4/${_owned_link}" || continue
+      if test "${_owned_target}" = "${_owned_hop}" || test "${_owned_target}" = "${_owned_real}"; then
+        return 0
+      fi
+    done <<EOF
+$3
+EOF
+  fi
+  return 1
+)
 
 # @description Applies relative symlinks for all packages and categories across all sources.
 # @arg $1 string Source directory (legacy fallback or override)
 # @arg $2 string Target directory
 # @arg $3 string Space-separated categories
+# @arg $4 string "plan" to validate without mutating links
 # @return 0 on success
-link__apply() {
+link__apply() (
   _src_dir="${1:-}"
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
+  _plan_only="${4:-}"
+  set -f
+  # Categories are whitespace-delimited, not glob patterns.
+  # shellcheck disable=SC2086
+  set -- ${_cats}
+  set +f
+  _link__check_plan_path "${_tgt_dir}" || return 1
 
   _configured_sources="$(_link__get_sources "${_src_dir}")" || {
     log__err "No sources configured. Configure a source root first: shimmer dir add <path>"
     return 1
   }
+  _prior_links=""
+  if command -v manifest__ownership >/dev/null 2>&1; then
+    _prior_links="$(manifest__ownership "${_tgt_dir}")" || return 1
+  fi
+  _ownership_sources="${_configured_sources}
+${LINK__PREVIOUS_SOURCES:-}"
 
   _max_seq=0
   while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
@@ -192,7 +295,9 @@ EOF
   _all_collisions=""
   _all_external_warnings=""
 
-  for _cat in ${_cats}; do
+  _plan=""
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
     _candidate_files=""
     _candidate_basenames=""
 
@@ -208,25 +313,30 @@ EOF
       fi
       _custom_flag="${_source_custom:-0}"
 
-      if test ! -d "${_source_root}"; then
+      _scan_root="${_source_root}"
+      if test "${_source_root}" = "${LINK__OVERLAY_DIR:-}"; then
+        _scan_root="${LINK__OVERLAY_STAGE}"
+      fi
+      if test ! -d "${_scan_root}"; then
         log__warn "Source directory does not exist or is unmounted: ${_source_root}"
         continue
       fi
 
       # Check root-level category directory (self-package or refactor overlay)
-      if test -d "${_source_root}/${_cat}"; then
+      if test -d "${_scan_root}/${_cat}"; then
         _root_pkg="${_source_root##*/}"
-        for _file in "${_source_root}/${_cat}"/*; do
+        for _file in "${_scan_root}/${_cat}"/*; do
           test -e "${_file}" || continue
+          _link__check_plan_path "${_file}" || return 1
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
+          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_source_root}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
         done
       fi
 
-      for _pkg_dir in "${_source_root}"/*; do
+      for _pkg_dir in "${_scan_root}"/*; do
         test -d "${_pkg_dir}" || continue
         _pkg="${_pkg_dir##*/}"
         case "${_pkg}" in
@@ -238,8 +348,9 @@ EOF
 
         for _file in "${_cat_dir}"/*; do
           test -e "${_file}" || continue
+          _link__check_plan_path "${_file}" || return 1
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
+          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_source_root}/${_pkg}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
@@ -263,37 +374,12 @@ EOF
       IFS='	'
       while read -r _p _b _f _pfx _root _seq _custom _is_root; do
         test -n "${_p}" || continue
-        _dest="${_tgt_subdir}/${_b}"
-        _is_ext=0
-        if test -e "${_dest}" || test -L "${_dest}"; then
-          if test -L "${_dest}"; then
-            _hop_tgt="$(_link__resolve_hop "${_dest}" || true)"
-            _resolved_tgt="$(realpath "${_dest}" 2>/dev/null || readlink "${_dest}" 2>/dev/null || true)"
-            _is_known_src=0
-            while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-              test -n "${_s_root}" || continue
-              case "${_hop_tgt}" in
-                "${_s_root}"/*)
-                  _is_known_src=1
-                  break
-                  ;;
-              esac
-              case "${_resolved_tgt}" in
-                "${_s_root}"/*)
-                  _is_known_src=1
-                  break
-                  ;;
-              esac
-            done <<SEOF
-${_configured_sources}
-SEOF
-            test "${_is_known_src}" -eq 0 && _is_ext=1
-          else
-            _is_ext=1
-          fi
+        if test "${_custom}" = 1 && test "${_is_root}" != 1; then
+          continue
         fi
-
-        if test "${_is_ext}" -eq 1; then
+        _dest="${_tgt_subdir}/${_b}"
+        if { test -e "${_dest}" || test -L "${_dest}"; } &&
+          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
           _ext_collisions="${_ext_collisions}${_b}	${_p}
 "
         fi
@@ -310,8 +396,7 @@ EOF
       fi
     fi
 
-    # Build desired (link_name, source_file, rel_src) set prior to directory mutations
-    _desired_links=""
+    # Record final destinations for all categories before changing any of them.
     if test -n "${_candidate_files}"; then
       while IFS='	' read -r _p _b _f _pfx _root _seq _custom _is_root; do
         test -n "${_p}" || continue
@@ -329,12 +414,8 @@ EOF
               _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
             fi
           fi
-        elif test "${_custom}" = "1" && test -n "${_pfx}"; then
-          if test "${_is_root}" = "1"; then
-            _link_name="${_pfx}--${_b}"
-          else
-            _link_name="${_pfx}--${_p}--${_b}"
-          fi
+        elif test "${_custom}" = "1" && test "${_is_root}" != "1"; then
+          _link_name="${_pfx}--${_p}--${_b}"
         else
           _is_dup=0
           if test -n "${_duplicates}"; then
@@ -370,85 +451,76 @@ ${_b}
           fi
         fi
 
-        _rel_src="$(link__make_relative "${_tgt_subdir}" "${_f}")"
-        _desired_links="${_desired_links}${_link_name}	${_f}	${_rel_src}
+        case "${_link_name}" in
+          "" | . | .. | */*)
+            log__err "Invalid generated link name: ${_link_name}"
+            return 1
+            ;;
+        esac
+        _dest="${_tgt_subdir}/${_link_name}"
+        _link__check_plan_path "${_dest}" || return 1
+        if { test -e "${_dest}" || test -L "${_dest}"; } &&
+          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+          log__err "Cannot link ${_f}: destination is occupied by an unmanaged entry: ${_dest}"
+          return 1
+        fi
+        _plan="${_plan}${_dest}	${_f}
 "
       done <<EOF
 ${_candidate_files}
 EOF
     fi
+  done
 
-    # Prune orphaned or superseded managed symlinks in target subdirectory
+  if ! _conflicts="$(printf '%s' "${_plan}" | awk -F '\t' '
+    $1 in source && source[$1] != $2 {
+      printf "Conflicting sources for %s: %s and %s. Use distinct prefix= values where applicable.\n", $1, source[$1], $2
+      failed = 1
+    }
+    { source[$1] = $2 }
+    END { exit failed }
+  ')"; then
+    log__err "${_conflicts}"
+    return 1
+  fi
+  test "${_plan_only}" != plan || return 0
+
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
+    _tgt_subdir="${_tgt_dir}/${_cat}"
     if test -d "${_tgt_subdir}"; then
       for _existing in "${_tgt_subdir}"/*; do
         test -L "${_existing}" || continue
-        _existing_name="${_existing##*/}"
-        _hop_target="$(_link__resolve_hop "${_existing}" || true)"
-        _dest_target="$(realpath "${_existing}" 2>/dev/null || readlink "${_existing}" 2>/dev/null || true)"
-
-        _is_desired=0
-        if test -n "${_desired_links}"; then
-          while IFS='	' read -r _d_name _d_file _d_rel; do
-            test -n "${_d_name}" || continue
-            if test "${_existing_name}" = "${_d_name}"; then
-              if test "${_hop_target}" = "${_d_file}" || test "${_dest_target}" = "${_d_file}"; then
-                _is_desired=1
-                break
-              fi
-            fi
-          done <<EOF
-${_desired_links}
-EOF
-        fi
-
-        if test "${_is_desired}" -eq 0; then
-          _should_prune=0
-          if test ! -e "${_existing}" || test ! -e "${_dest_target}"; then
-            _should_prune=1
-          else
-            while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-              test -n "${_s_root}" || continue
-              case "${_hop_target}" in
-                "${_s_root}"/*)
-                  _should_prune=1
-                  break
-                  ;;
-              esac
-              case "${_dest_target}" in
-                "${_s_root}"/*)
-                  _should_prune=1
-                  break
-                  ;;
-              esac
-            done <<SEOF
-${_configured_sources}
-SEOF
-            _m_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
-            if test "${_should_prune}" -eq 0 && test -f "${_m_file}"; then
-              _rel_check="${_cat}/${_existing_name}"
-              if grep -Fq "	${_dest_target}	" "${_m_file}" 2>/dev/null || grep -Fq "	${_rel_check}" "${_m_file}" 2>/dev/null; then
-                _should_prune=1
-              fi
-            fi
-          fi
-
-          if test "${_should_prune}" -eq 1; then
-            rm -f "${_existing}"
-          fi
+        case "
+${_plan}" in
+          *"
+${_existing}	"*) continue ;;
+        esac
+        if _link__is_owned "${_existing}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+          rm -f "${_existing}" || return 1
         fi
       done
     fi
-
-    test -n "${_desired_links}" || continue
-    test -d "${_tgt_subdir}" || mkdir -p "${_tgt_subdir}"
-
-    while IFS='	' read -r _d_name _d_file _d_rel; do
-      test -n "${_d_name}" || continue
-      ln -sf "${_d_rel}" "${_tgt_subdir}/${_d_name}"
-    done <<EOF
-${_desired_links}
-EOF
   done
+
+  while IFS='	' read -r _dest _file; do
+    test -n "${_dest}" || continue
+    _tgt_subdir="${_dest%/*}"
+    _link__check_category "${_tgt_dir}" "${_tgt_subdir##*/}" || return 1
+    mkdir -p "${_tgt_subdir}" || return 1
+    _rel_src="$(link__make_relative "${_tgt_subdir}" "${_file}")" || return 1
+    if test -e "${_dest}" || test -L "${_dest}"; then
+      if ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+        log__err "Destination changed since preflight: ${_dest}"
+        return 1
+      fi
+      test "$(readlink "${_dest}")" != "${_rel_src}" || continue
+      rm -f "${_dest}" || return 1
+    fi
+    ln -s "${_rel_src}" "${_dest}" || return 1
+  done <<EOF
+${_plan}
+EOF
 
   # Emit external collision warnings first
   if test -n "${_all_external_warnings}"; then
@@ -464,17 +536,24 @@ EOF
   fi
 
   return 0
-}
+)
 
 # @description Prunes managed symlinks whose canonical targets resolve in any configured source.
 # @arg $1 string Source directory (fallback)
 # @arg $2 string Target directory
 # @arg $3 string Space-separated categories
 # @return 0 on success
-link__remove() {
+link__remove() (
   _src_dir="${1:-}"
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
+  set -f
+  # shellcheck disable=SC2086
+  set -- ${_cats}
+  set +f
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
+  done
 
   if test -n "${_src_dir}"; then
     _canon_src="$(realpath "${_src_dir}" 2>/dev/null || printf '%s' "${_src_dir}")"
@@ -483,7 +562,7 @@ link__remove() {
     _configured_sources="$(_link__get_sources "${_src_dir}")" || return 0
   fi
 
-  for _cat in ${_cats}; do
+  for _cat; do
     _tgt_subdir="${_tgt_dir}/${_cat}"
     test -d "${_tgt_subdir}" || continue
 
@@ -518,7 +597,7 @@ EOF
   done
 
   return 0
-}
+)
 
 # @description Outputs sorted list of configured sources with sequence, prefix, and packages.
 # @arg $1 string Source directory (fallback)

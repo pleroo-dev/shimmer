@@ -44,33 +44,85 @@ fi
 _shimmer_manifest_dir="${SHIMMER_MANIFEST_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}/shimmer}"
 _shimmer_manifest_file="${_shimmer_manifest_dir}/manifest.tsv"
 _shimmer_manifest_cksum_file="${_shimmer_manifest_dir}/manifest.cksum"
-if test ! -f "${_shimmer_manifest_cksum_file}" && test -f "${_shimmer_manifest_dir}/manifest.hash"; then
-  _shimmer_manifest_cksum_file="${_shimmer_manifest_dir}/manifest.hash"
-fi
+_shimmer_columns='#type	real_path	spec_data	link_path'
+_shimmer_binding='#target	'
+_shimmer_snapshot=""
+_shimmer_legacy=0
 
-# Step 0: Manifest integrity check
-if test -f "${_shimmer_manifest_file}"; then
-  if test ! -f "${_shimmer_manifest_cksum_file}"; then
-    printf 'shimmer: CRITICAL INTEGRITY TAMPER on %s!\n' "${_shimmer_manifest_file}" >&2
-    printf '  Manifest cksum sidecar %s is missing. Halting session startup.\n' "${_shimmer_manifest_cksum_file}" >&2
-    if test "${_shimmer_eval_mode}" -eq 1; then
-      printf 'return 1 2>/dev/null || exit 1\n'
-    fi
-    return 1 2>/dev/null || exit 1
+_shimmer_capture() {
+  _shimmer_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-manifest.XXXXXX")" || return 1
+  cat "${_shimmer_manifest_file}" >"${_shimmer_snapshot}" || return 1
+  IFS= read -r _shimmer_header <"${_shimmer_snapshot}" || return 1
+  case "${_shimmer_header}" in
+    '#shimmer-manifest-v1	'*)
+      _shimmer_expected_manifest_cksum="${_shimmer_header#*'	'}"
+      _shimmer_actual_manifest_cksum="$(tail -n +2 "${_shimmer_snapshot}" | cksum)" || return 1
+      _shimmer_payload_header="$(sed -n '2p' "${_shimmer_snapshot}")" || return 1
+      test "${_shimmer_payload_header}" = "${_shimmer_columns}" || return 1
+      _shimmer_binding="$(sed -n '3p' "${_shimmer_snapshot}")" || return 1
+      case "${_shimmer_binding}" in '#target	'*) ;; *) return 1 ;; esac
+      ;;
+    "${_shimmer_columns}")
+      _shimmer_legacy=1
+      if test ! -f "${_shimmer_manifest_cksum_file}"; then
+        _shimmer_manifest_cksum_file="${_shimmer_manifest_dir}/manifest.hash"
+      fi
+      read -r _shimmer_expected_manifest_cksum _shimmer_unused <"${_shimmer_manifest_cksum_file}" || return 1
+      _shimmer_actual_manifest_cksum="$(cksum <"${_shimmer_snapshot}")" || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  test "${_shimmer_actual_manifest_cksum%% *}" = "${_shimmer_expected_manifest_cksum}"
+}
+
+_shimmer_publish() (
+  # The CLI takes this guard before acquiring or releasing its manifest lock.
+  # Hold it for the whole short compare-and-publish so no CLI writer can enter.
+  _shimmer_lock="${_shimmer_manifest_dir}/.manifest.tsv.shimmer-lock.d"
+  if test -e "${_shimmer_lock}.guard" || test -L "${_shimmer_lock}.guard"; then return 1; fi
+  (
+    umask 077
+    set -C
+    printf '%s\n' "$$" >"${_shimmer_lock}.guard"
+  ) 2>/dev/null || return 1
+  _shimmer_tmp=""
+  trap 'test -z "${_shimmer_tmp}" || rm -f "${_shimmer_tmp}"; rm -f "${_shimmer_lock}.guard"' EXIT
+  trap 'exit 1' HUP INT TERM
+  if test -e "${_shimmer_lock}" || test -L "${_shimmer_lock}" ||
+    test -L "${_shimmer_manifest_file}" ||
+    ! cmp -s "${_shimmer_snapshot}" "${_shimmer_manifest_file}"; then
+    return 1
   fi
+  _shimmer_tmp="$(mktemp "${_shimmer_manifest_file}.tmp.XXXXXX")" || return 1
+  _shimmer_payload="${_shimmer_columns}
+${_shimmer_binding}
+${_shimmer_updated_manifest}"
+  _shimmer_ck="$(printf '%s' "${_shimmer_payload}" | cksum)" || return 1
+  {
+    printf '#shimmer-manifest-v1\t%s\n' "${_shimmer_ck%% *}" &&
+      printf '%s' "${_shimmer_payload}"
+  } >"${_shimmer_tmp}" && mv -f "${_shimmer_tmp}" "${_shimmer_manifest_file}"
+)
 
-  read -r _shimmer_expected_manifest_cksum _ <"${_shimmer_manifest_cksum_file}" 2>/dev/null || _shimmer_expected_manifest_cksum=""
-  _shimmer_actual_manifest_cksum="$(cksum "${_shimmer_manifest_file}" 2>/dev/null)"
-  _shimmer_actual_manifest_cksum="${_shimmer_actual_manifest_cksum%% *}"
-
-  if test "${_shimmer_actual_manifest_cksum}" != "${_shimmer_expected_manifest_cksum}"; then
-    printf 'shimmer: CRITICAL INTEGRITY TAMPER on %s!\n' "${_shimmer_manifest_file}" >&2
-    printf '  Manifest data has been modified. Halting session startup.\n' >&2
-    if test "${_shimmer_eval_mode}" -eq 1; then
-      printf 'return 1 2>/dev/null || exit 1\n'
-    fi
-    return 1 2>/dev/null || exit 1
+_shimmer_clear_snapshot() {
+  if test -n "${_shimmer_snapshot}"; then
+    rm -f "${_shimmer_snapshot}"
   fi
+  unset _shimmer_snapshot _shimmer_columns _shimmer_binding _shimmer_legacy
+  unset _shimmer_header _shimmer_unused _shimmer_payload_header
+  unset -f _shimmer_capture _shimmer_publish _shimmer_clear_snapshot
+}
+
+if test -f "${_shimmer_manifest_file}" && ! _shimmer_capture; then
+  printf 'shimmer: CRITICAL INTEGRITY TAMPER on %s! Invalid manifest snapshot; halting session startup.\n' "${_shimmer_manifest_file}" >&2
+  if test "${_shimmer_eval_mode}" -eq 1; then
+    printf 'return 1 2>/dev/null || exit 1\n'
+  fi
+  _shimmer_clear_snapshot
+  unset _shimmer_manifest_dir _shimmer_manifest_file _shimmer_manifest_cksum_file
+  unset _shimmer_eval_mode _shimmer_is_sourced _shimmer_arg
+  unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
+  return 1 2>/dev/null || exit 1
 fi
 
 _shimmer_mode="${SHIMMER_INTEGRITY_MODE:-warn}"
@@ -81,7 +133,6 @@ case "${_shimmer_raw_debug}" in
   *) _shimmer_debug="${_shimmer_raw_debug}" ;;
 esac
 unset _shimmer_raw_debug
-_shimmer_max_cksum="${SHIMMER_MAX_CKSUM:-${SHIMMER_MAX_HASH:-1048576}}"
 
 # Anti-laundering execution gate
 _shimmer_can_update=0
@@ -112,17 +163,12 @@ if test "${_shimmer_mode}" = "auto-update"; then
       return 0
     }
 
-    _shimmer_can_write_cksum=0
-    if test -f "${_shimmer_manifest_cksum_file}"; then
-      _shimmer_is_writable "${_shimmer_manifest_cksum_file}" && _shimmer_can_write_cksum=1
-    elif test -d "${_shimmer_manifest_dir}"; then
-      _shimmer_is_writable "${_shimmer_manifest_dir}" && _shimmer_can_write_cksum=1
-    fi
-
-    if ! _shimmer_is_writable "${_shimmer_manifest_file}" || test "${_shimmer_can_write_cksum}" -eq 0; then
+    if ! _shimmer_is_writable "${_shimmer_manifest_file}" ||
+      ! _shimmer_is_writable "${_shimmer_manifest_dir}" ||
+      { test "${_shimmer_legacy}" -eq 1 && ! _shimmer_is_writable "${_shimmer_manifest_cksum_file}"; }; then
       _shimmer_mode="warn"
     fi
-    unset _shimmer_perm _shimmer_can_write_cksum
+    unset _shimmer_perm
     unset -f _shimmer_is_writable
   fi
 fi
@@ -212,6 +258,21 @@ _shimmer_diff() {
   }'
 }
 
+_shimmer_quote_word() (
+  printf "'"
+  _shimmer_word="$1"
+  while :; do
+    case "${_shimmer_word}" in
+      *"'"*)
+        printf '%s%s' "${_shimmer_word%%"'"*}" "'\\''"
+        _shimmer_word="${_shimmer_word#*"'"}"
+        ;;
+      *) break ;;
+    esac
+  done
+  printf "%s'" "${_shimmer_word}"
+)
+
 _shimmer_mismatches=""
 _shimmer_updated=""
 _shimmer_skipped=""
@@ -230,8 +291,8 @@ fi
 _shimmer_queue=""
 _shimmer_seen_targets=""
 
-if test -f "${_shimmer_manifest_file}"; then
-  while IFS='	' read -r _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel <&3; do
+if test -n "${_shimmer_snapshot}"; then
+  while IFS='	' read -r _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel; do
     case "${_shimmer_type}" in
       P | B) ;;
       *) continue ;;
@@ -241,6 +302,7 @@ if test -f "${_shimmer_manifest_file}"; then
     _shimmer_curr_sig=""
     _shimmer_display_cksum=""
 
+    _shimmer_missing=0
     if test -f "${_shimmer_target}"; then
       _shimmer_stat_meta "${_shimmer_target}" || true
       if test -n "${_shimmer_meta}"; then
@@ -258,28 +320,21 @@ if test -f "${_shimmer_manifest_file}"; then
 
       _shimmer_curr_ck=""
       if test -n "${_shimmer_exp_cksum}"; then
-        if test "${_shimmer_curr_mtime}" != "${_shimmer_exp_mtime}" || test "${_shimmer_curr_size}" != "${_shimmer_exp_size}"; then
-          _shimmer_curr_ck="$(cksum "${_shimmer_target}" 2>/dev/null)"
+        if _shimmer_curr_ck="$(cksum <"${_shimmer_target}")"; then
           _shimmer_curr_ck="${_shimmer_curr_ck%% *}"
-          if test "${_shimmer_curr_ck}" != "${_shimmer_exp_cksum}"; then
-            _shimmer_is_mismatch=1
-          fi
-        else
-          _shimmer_curr_ck="${_shimmer_exp_cksum}"
         fi
-      else
-        if test "${_shimmer_curr_mtime}" != "${_shimmer_exp_mtime}" || test "${_shimmer_curr_size}" != "${_shimmer_exp_size}"; then
+        if test "${_shimmer_curr_ck}" != "${_shimmer_exp_cksum}"; then
           _shimmer_is_mismatch=1
-          if test -n "${_shimmer_curr_size}" && test "${_shimmer_curr_size}" -le "${_shimmer_max_cksum:-1048576}" 2>/dev/null; then
-            _shimmer_curr_ck="$(cksum "${_shimmer_target}" 2>/dev/null)"
-            _shimmer_curr_ck="${_shimmer_curr_ck%% *}"
-          fi
         fi
+      elif test "${_shimmer_curr_mtime}" != "${_shimmer_exp_mtime}" ||
+        test "${_shimmer_curr_size}" != "${_shimmer_exp_size}"; then
+        _shimmer_is_mismatch=1
       fi
 
       _shimmer_curr_sig="${_shimmer_curr_mtime}:${_shimmer_curr_size}:${_shimmer_curr_ck}"
       _shimmer_display_cksum="${_shimmer_curr_ck:-${_shimmer_curr_mtime}}"
     else
+      _shimmer_missing=1
       _shimmer_is_mismatch=1
       _shimmer_display_cksum="missing"
     fi
@@ -288,10 +343,10 @@ if test -f "${_shimmer_manifest_file}"; then
       if test "${_shimmer_mode}" = "halt"; then
         printf 'shimmer: Integrity mismatch on %s (expected %s, got %s). Halting session.\n' \
           "${_shimmer_rel}" "${_shimmer_expected_sig}" "${_shimmer_curr_sig:-missing}" >&2
-        exec 3<&-
         if test "${_shimmer_eval_mode}" -eq 1; then
           printf 'return 1 2>/dev/null || exit 1\n'
         fi
+        _shimmer_clear_snapshot
         # Teardown internal state
         unset _shimmer_manifest_dir _shimmer_manifest_file _shimmer_manifest_cksum_file
         unset _shimmer_mode _shimmer_debug _shimmer_max_cksum _shimmer_can_update _shimmer_has_hires
@@ -302,23 +357,32 @@ if test -f "${_shimmer_manifest_file}"; then
         unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
         unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck
         unset _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_abbrev_cksum _shimmer_paused_resp
-        unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta
+        unset _shimmer_missing
+        unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta _shimmer_quote_word
         return 1 2>/dev/null || exit 1
-      elif test "${_shimmer_mode}" = "auto-update"; then
-        _shimmer_updated="${_shimmer_updated}  - ${_shimmer_rel} (updated signature: ${_shimmer_curr_sig})\n"
+      elif test "${_shimmer_missing}" -eq 1; then
+        _shimmer_mismatches="${_shimmer_mismatches}  - ${_shimmer_rel} (missing: skipped)
+"
+      elif test "${_shimmer_mode}" = "auto-update" &&
+        test -n "${_shimmer_meta}" &&
+        { test -z "${_shimmer_exp_cksum}" || test -n "${_shimmer_curr_ck}"; }; then
+        _shimmer_updated="${_shimmer_updated}  - ${_shimmer_rel} (updated signature: ${_shimmer_curr_sig})
+"
         _shimmer_expected_sig="${_shimmer_curr_sig}"
         _shimmer_manifest_changed=1
       elif test "${_shimmer_mode}" = "skip"; then
-        _shimmer_skipped="${_shimmer_skipped}  - ${_shimmer_rel} (signature mismatch: skipped)\n"
+        _shimmer_skipped="${_shimmer_skipped}  - ${_shimmer_rel} (signature mismatch: skipped)
+"
       else
-        _shimmer_mismatches="${_shimmer_mismatches}  - ${_shimmer_rel} (checksum changed)\n"
+        _shimmer_mismatches="${_shimmer_mismatches}  - ${_shimmer_rel} (checksum changed)
+"
       fi
     fi
 
     _shimmer_updated_manifest="${_shimmer_updated_manifest}${_shimmer_type}	${_shimmer_target}	${_shimmer_expected_sig}	${_shimmer_rel}
 "
 
-    if test "${_shimmer_type}" = "P"; then
+    if test "${_shimmer_type}" = "P" && test "${_shimmer_missing}" -eq 0; then
       if test "${_shimmer_mode}" = "skip" && test "${_shimmer_is_mismatch}" -eq 1; then
         :
       else
@@ -326,8 +390,14 @@ if test -f "${_shimmer_manifest_file}"; then
 "
       fi
     fi
-  done 3<"${_shimmer_manifest_file}"
+  done <"${_shimmer_snapshot}"
 fi
+
+if test "${_shimmer_manifest_changed}" -eq 1 && ! _shimmer_publish; then
+  printf 'shimmer: Integrity mismatch detected; could not publish manifest update (busy, changed, or unwritable): %s\n' "${_shimmer_manifest_file}" >&2
+  _shimmer_updated=""
+fi
+_shimmer_clear_snapshot
 
 if test -n "${_shimmer_debug}"; then
   _shimmer_t_cksum_end="$(_shimmer_now)"
@@ -359,26 +429,24 @@ ${_shimmer_target}
       # Output in eval stream mode
       _shimmer_bname="${_shimmer_rel##*/}"
 
-      # Emit pre-hook if configured
+      # Capture PATH at execution time, after earlier profiles may change it.
+      printf '_shimmer_pre_hook_path="${PATH}"\n'
       if test -n "${SHIMMER_PROFILE_PRE_COMMAND:-}"; then
-        printf '( SHIMMER_HOOK_SCRIPT="%s" SHIMMER_HOOK_TARGET="%s" SHIMMER_PRE_PATH="%s"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_PRE_PATH; eval "%s" )\n' \
-          "${_shimmer_bname}" \
-          "${_shimmer_target}" \
-          "${PATH}" \
-          "${SHIMMER_PROFILE_PRE_COMMAND}"
+        printf '( SHIMMER_HOOK_SCRIPT=%s SHIMMER_HOOK_TARGET=%s SHIMMER_PRE_PATH="${_shimmer_pre_hook_path}"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_PRE_PATH; eval %s )\n' \
+          "$(_shimmer_quote_word "${_shimmer_bname}")" \
+          "$(_shimmer_quote_word "${_shimmer_target}")" \
+          "$(_shimmer_quote_word "${SHIMMER_PROFILE_PRE_COMMAND}")"
       fi
 
-      # Emit script sourcing
-      printf '. "%s"\n' "${_shimmer_target}"
+      printf '. %s\n' "$(_shimmer_quote_word "${_shimmer_target}")"
 
-      # Emit post-hook if configured
       if test -n "${SHIMMER_PROFILE_POST_COMMAND:-}"; then
-        printf '_shimmer_status=$?; ( SHIMMER_HOOK_SCRIPT="%s" SHIMMER_HOOK_TARGET="%s" SHIMMER_HOOK_STATUS="${_shimmer_status}" SHIMMER_PRE_PATH="%s"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_HOOK_STATUS SHIMMER_PRE_PATH; eval "%s" ); unset _shimmer_status\n' \
-          "${_shimmer_bname}" \
-          "${_shimmer_target}" \
-          "${PATH}" \
-          "${SHIMMER_PROFILE_POST_COMMAND}"
+        printf '_shimmer_status=$?; ( SHIMMER_HOOK_SCRIPT=%s SHIMMER_HOOK_TARGET=%s SHIMMER_HOOK_STATUS="${_shimmer_status}" SHIMMER_PRE_PATH="${_shimmer_pre_hook_path}"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_HOOK_STATUS SHIMMER_PRE_PATH; eval %s ); unset _shimmer_status\n' \
+          "$(_shimmer_quote_word "${_shimmer_bname}")" \
+          "$(_shimmer_quote_word "${_shimmer_target}")" \
+          "$(_shimmer_quote_word "${SHIMMER_PROFILE_POST_COMMAND}")"
       fi
+      printf 'unset _shimmer_pre_hook_path\n'
     else
       # Direct sourced execution
       _shimmer_bname="${_shimmer_rel##*/}"
@@ -455,32 +523,13 @@ if test -n "${_shimmer_debug}"; then
   printf '[%s cksum] [%s load] [%s total]\n' "${_shimmer_cksum_dur}" "${_shimmer_load_dur}" "${_shimmer_total_dur}"
 fi
 
-if test "${_shimmer_manifest_changed}" -eq 1 && test -w "${_shimmer_manifest_file}"; then
-  _shimmer_cksum_writable=0
-  if test -f "${_shimmer_manifest_cksum_file}"; then
-    test -w "${_shimmer_manifest_cksum_file}" && _shimmer_cksum_writable=1
-  elif test -d "${_shimmer_manifest_dir}" && test -w "${_shimmer_manifest_dir}"; then
-    _shimmer_cksum_writable=1
-  fi
-  if test "${_shimmer_cksum_writable}" -eq 1; then
-    # Keep column header if was present
-    if ! printf '%s' "${_shimmer_updated_manifest}" | grep -q '^#'; then
-      _shimmer_updated_manifest="#type	real_path	spec_data	link_path
-${_shimmer_updated_manifest}"
-    fi
-    printf '%s' "${_shimmer_updated_manifest}" >"${_shimmer_manifest_file}"
-    _new_cksum="$(cksum "${_shimmer_manifest_file}" 2>/dev/null)"
-    printf '%s\n' "${_new_cksum%% *}" >"${_shimmer_manifest_cksum_file}"
-  fi
-  unset _shimmer_cksum_writable
-fi
-
 if test -n "${_shimmer_updated}"; then
-  printf 'shimmer: Integrity mismatch detected and updated:\n%b' "${_shimmer_updated}" >&2
-elif test -n "${_shimmer_skipped}"; then
-  printf 'shimmer: Integrity mismatch detected; skipped loading:\n%bRun `shimmer cksum` or investigate source changes.\n' "${_shimmer_skipped}" >&2
+  printf 'shimmer: Integrity mismatch detected and updated:\n%s' "${_shimmer_updated}" >&2
+fi
+if test -n "${_shimmer_skipped}"; then
+  printf 'shimmer: Integrity mismatch detected; skipped loading:\n%sRun `shimmer cksum` or investigate source changes.\n' "${_shimmer_skipped}" >&2
 elif test -n "${_shimmer_mismatches}"; then
-  printf 'shimmer: Integrity mismatch detected:\n%bPotential need for research or re-checksumming (run `shimmer cksum`).\n' "${_shimmer_mismatches}" >&2
+  printf 'shimmer: Integrity mismatch detected:\n%sPotential need for research or re-checksumming (run `shimmer cksum`).\n' "${_shimmer_mismatches}" >&2
 fi
 
 # Clean session teardown
@@ -494,4 +543,5 @@ unset _shimmer_expected_manifest_cksum _shimmer_actual_manifest_cksum
 unset _shimmer_type _shimmer_target _shimmer_expected_sig _shimmer_rel _shimmer_is_mismatch _shimmer_curr_sig _shimmer_display_cksum
 unset _shimmer_meta _shimmer_curr_mtime _shimmer_curr_size _shimmer_exp_mtime _shimmer_rest _shimmer_exp_size _shimmer_exp_cksum _shimmer_curr_ck
 unset _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_abbrev_cksum _shimmer_paused_resp
-unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta
+unset _shimmer_missing
+unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta _shimmer_quote_word

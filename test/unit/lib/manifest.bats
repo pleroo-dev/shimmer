@@ -34,7 +34,7 @@ teardown() {
   [[ "$output" =~ ^[0-9]+:100:$ ]]
 }
 
-@test "manifest__compile generates manifest.tsv and valid sidecar manifest.cksum" {
+@test "manifest__compile publishes one verified target-bound snapshot" {
   link__apply "${SANDBOX}" "${TEST_DIR}/target" "bin profile.d"
 
   manifest_dir="${TEST_DIR}/home/.local/state/shimmer"
@@ -42,13 +42,9 @@ teardown() {
   [ "$status" -eq 0 ]
 
   [ -f "${manifest_dir}/manifest.tsv" ]
-  [ -f "${manifest_dir}/manifest.cksum" ]
-
-  # Check that manifest.cksum matches cksum of manifest.tsv
-  actual_ck="$(cksum "${manifest_dir}/manifest.tsv")"
-  actual_ck="${actual_ck%% *}"
-  recorded_ck="$(cat "${manifest_dir}/manifest.cksum")"
-  [ "$actual_ck" = "$recorded_ck" ]
+  [ ! -e "${manifest_dir}/manifest.cksum" ]
+  manifest_verify_snapshot "${manifest_dir}/manifest.tsv"
+  grep -Fxq "$(printf '#target\t%s' "${TEST_DIR}/target")" "${manifest_dir}/manifest.tsv"
 
   # Verify load-manifest.sh is excluded
   run grep "load-manifest.sh" "${manifest_dir}/manifest.tsv"
@@ -104,6 +100,7 @@ teardown() {
 
   # Inject a duplicate P row pointing to the same canonical target
   sig="$(manifest__compute_sig "${SANDBOX}/foo/profile.d/some.lib" 1048576)"
+  manifest_to_legacy "${manifest_dir}/manifest.tsv"
   printf 'P\t%s\t%s\tprofile.d/99--dup--foo--some.lib\n' "${SANDBOX}/foo/profile.d/some.lib" "${sig}" >> "${manifest_dir}/manifest.tsv"
   ck="$(cksum "${manifest_dir}/manifest.tsv")"
   printf '%s\n' "${ck%% *}" > "${manifest_dir}/manifest.cksum"

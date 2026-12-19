@@ -75,7 +75,7 @@ Leading positional verbs SHALL be parsed as operational modes. Command-line opti
 - **THEN** both `/opt/custom tools/tool1` and `/opt/custom tools/tool2` are ingested with spaces intact into the overlay `bin/` directory
 
 #### Scenario: Clean overlay category recreation
-- **WHEN** `shimmer refactor` is re-run for an existing overlay without a previously included tool
+- **WHEN** `shimmer refactor` is re-run for an existing overlay with a supplied category that no longer contains a previously included tool
 - **THEN** the overlay category directory is cleaned so the removed tool's symlink is pruned and does not linger
 
 ### Requirement: Operation Modes (Apply, Cksum, Remove, and List)
@@ -96,7 +96,7 @@ The script SHALL support `apply` (default) to create and update symlinks, `cksum
 
 #### Scenario: Cksum mode manifest compilation
 - **WHEN** `shimmer --mode=cksum` is executed
-- **THEN** it scans existing targets and compiles `${STATE_DIR}/shimmer/manifest.tsv` without creating or deleting symlinks
+- **THEN** it scans existing targets and publishes `manifest.tsv` in the selected manifest directory without creating or deleting symlinks
 
 #### Scenario: List mode output
 - **WHEN** `shimmer list`, `shimmer ls`, or `shimmer l` is executed
@@ -104,28 +104,27 @@ The script SHALL support `apply` (default) to create and update symlinks, `cksum
 
 ### Requirement: Process Locking and Concurrency Control
 
-The script SHALL acquire an atomic process lock directory in the state directory
-before executing any mutation operations (`dir add`, `dir rm`, `refactor`, or
-`apply`), storing its process ID in a `pid` file within the lock directory, and
-SHALL release the lock upon termination.
+Every mutating operation SHALL hold exclusive writer locks for all targets and persistent resources it changes or reads to compute its changes. Lock identity SHALL follow the canonical resource, not the spelling of the path or an unrelated target or state directory. Locks SHALL be released on normal exit and handled termination. A verified dead owner can be reclaimed only by one contender; an unknown or unproven owner MUST NOT be reclaimed automatically.
 
 #### Scenario: Successful lock acquisition
-- **WHEN** `shimmer` executes any mutation command and no other instance is running for `TARGET_DIR`
-- **THEN** it atomically creates `${state_dir}/shimmer-<CKSUM>.lock.d` containing a `pid` file with its process ID, where `<CKSUM>` is derived from `cksum` on `TARGET_DIR`
+- **WHEN** a mutating command runs with no conflicting writer
+- **THEN** it acquires all required locks before reading mutable state used by the mutation and releases them at completion
 
 #### Scenario: Active lock conflict
-- **WHEN** another active process holds the lock directory for `TARGET_DIR`
-- **THEN** the script outputs an error message to `stderr` and exits with a non-zero status
+- **WHEN** another writer holds a needed lock, including one for the same target reached by a different path spelling
+- **THEN** the contender reports the conflict to stderr and exits non-zero without changing protected resources
 
 #### Scenario: Stale lock reclamation
-- **WHEN** a lock directory exists but the recorded process ID in its `pid` file is no longer running
-- **THEN** the script outputs a reclamation notice to `stderr`, safely takes over the lock directory, and proceeds
+- **WHEN** two contenders try to reclaim the same lock with a verified dead owner
+- **THEN** only one can reclaim that generation, with a diagnostic, and neither can remove a successor's live lock
+
+#### Scenario: Owner publication is incomplete
+- **WHEN** a contender cannot verify a lock owner
+- **THEN** it leaves the lock untouched and reports actionable recovery guidance without proceeding
 
 ### Requirement: Target Directory Configuration
 
-The destination directory SHALL be determined by resolving `SHIMMER_TARGET`,
-then `LOCAL_PREFIX`, then `TARGET_DIR`, and defaulting to `${HOME}/.local` if
-none are set.
+The destination SHALL be chosen from the CLI option, then `SHIMMER_TARGET`, `LOCAL_PREFIX`, `TARGET_DIR`, and `${HOME}/.local`, in that order. The CLI SHALL use one absolute, canonical target identity for locking, destination planning, and relative link calculation.
 
 #### Scenario: Default target directory
 - **WHEN** no target overrides are set in the environment or options
@@ -134,6 +133,10 @@ none are set.
 #### Scenario: Target directory option override
 - **WHEN** `--target-dir=/tmp/custom-target` is passed to `shimmer`
 - **THEN** symlinks are created under `/tmp/custom-target`
+
+#### Scenario: Relative target directory
+- **WHEN** a relative target is supplied and does not yet exist
+- **THEN** its links resolve to the intended source files and it shares lock identity with the equivalent absolute target
 
 ### Requirement: Category Selection Precedence
 
@@ -162,12 +165,27 @@ repository source directory, explicitly excluding directories starting with
 
 ### Requirement: Profile.d Namespaced Symlinking
 
-Files located under `profile.d` subdirectories SHALL always be linked using the
-namespaced format `${pkg}--${basename}`.
+Profile links SHALL be named `${padded_seq}--${prefix}--${pkg}--${basename}`, with the sequence zero-padded to the widest active sequence (at least two digits) and the prefix explicit or inferred from the source path. Root-level profile links SHALL omit `${pkg}`. The loader SHALL always be named `shimmer--load-manifest.sh`.
 
 #### Scenario: Linking profile script
-- **WHEN** package `foo` provides `profile.d/some.lib`
-- **THEN** a relative symlink named `foo--some.lib` is created in `${TARGET_DIR}/profile.d/` pointing to the source file
+- **WHEN** package `foo` under `/work/tools` provides `profile.d/some.lib` and its source has the default sequence and no explicit prefix
+- **THEN** `profile.d/50--work-tools--foo--some.lib` is created as a relative symlink
+
+#### Scenario: Linking with an explicit prefix and sequence
+- **WHEN** package `foo` provides `profile.d/some.lib` and its source has `sequence=10 prefix=work`
+- **THEN** the link is named `profile.d/10--work--foo--some.lib`
+
+#### Scenario: Padding profile link sequences
+- **WHEN** active sources use sequences `0`, `10`, and `100`
+- **THEN** their profile links start with `000--`, `010--`, and `100--` respectively
+
+#### Scenario: Linking a root-level profile script
+- **WHEN** an overlay with `as=dev` and sequence `50` provides `profile.d/env.sh` directly under its root
+- **THEN** the link is named `profile.d/50--dev--env.sh`
+
+#### Scenario: Keeping the startup loader name stable
+- **WHEN** a configured source provides `profile.d/load-manifest.sh`
+- **THEN** the link is named `profile.d/shimmer--load-manifest.sh` regardless of sequence or prefix
 
 ### Requirement: Binary Linking and Collision Fallback
 
@@ -221,18 +239,19 @@ the repository root, enabling self-packaging and self-linking of both the
 
 ### Requirement: External Target Collision Coexistence
 
-When an entry already exists at the destination path and does not resolve to a
-symlink pointing into `SOURCE_DIR`, `shimmer` SHALL preserve the external entry
-unmodified, create the incoming package link with the `${pkg}--${basename}`
-fallback name, and emit a collision warning to `stderr`.
+Shimmer MUST preserve external entries, including regular files, directories, and dangling symlinks whose ownership is unknown. For an external collision on a bare binary name, it SHALL use the existing package fallback and warn if that fallback is available. It MUST NOT use a fallback occupied by an external entry.
 
 #### Scenario: Pre-existing external regular file or script
-- **WHEN** a regular file exists at `${TARGET_DIR}/bin/shimmer`
-- **THEN** the existing file is preserved unmodified, the package source is linked as `${TARGET_DIR}/bin/shimmer--shimmer`, and a warning is emitted to `stderr` matching: `Found multiple bin/shimmer sources beneath <TARGET_DIR>(external) and` `<SOURCE_DIR>(shimmer). Kept external bin/shimmer; linked source as` `shimmer--shimmer.`
+- **WHEN** a regular file exists at `${TARGET_DIR}/bin/shimmer` and the fallback is free
+- **THEN** the file is preserved, the incoming source is linked as `shimmer--shimmer`, and stderr identifies the preserved entry and chosen name
 
 #### Scenario: Pre-existing external symlink pointing outside SOURCE_DIR
-- **WHEN** a symlink exists at `${TARGET_DIR}/bin/tool` pointing outside `SOURCE_DIR`
-- **THEN** the external symlink is preserved unmodified, the incoming package source is linked as `${pkg}--tool`, and a warning is emitted to `stderr`
+- **WHEN** `${TARGET_DIR}/bin/tool` points outside all managed sources and the fallback is free
+- **THEN** the existing symlink is preserved, the incoming source is linked as `${pkg}--tool`, and a warning is emitted
+
+#### Scenario: Occupied fallback
+- **WHEN** the generated fallback path is occupied by an external entry
+- **THEN** apply exits non-zero with the conflicting path identified and leaves existing target entries unchanged
 
 ### Requirement: Command-Line Help and Usage Information
 
@@ -248,22 +267,52 @@ The `shimmer` script SHALL support `--help` and `-h` options, outputting usage s
 
 ### Requirement: Multi-Source Package Traversal and Sequencing
 
-Package discovery SHALL iterate over all active source roots configured in `sources.list`, ordered ascending by sequence number. Packages from earlier sequence sources take precedence for canonical link creation, while identical basenames follow collision rules. If a source entry specifies a prefix attribute, created symlinks SHALL be namespaced using `${prefix}--${pkg}--${basename}` format.
+Shimmer SHALL discover active roots in ascending sequence order and give earlier roots canonical precedence subject to existing collision rules. For non-profile categories, an explicit `prefix` or `as` SHALL namespace package links as `${prefix}--${pkg}--${basename}`. An inferred prefix SHALL NOT namespace unique commands. An explicit prefix SHALL NOT by itself rename a root-level command.
 
 #### Scenario: Sequential source traversal
 - **WHEN** `sources.list` defines multiple source directories with sequence numbers
 - **THEN** package directories are scanned and processed in ascending sequence order
 
 #### Scenario: Source prefix namespacing
-- **WHEN** a source entry includes `prefix=work`
-- **THEN** symlinks created from that source root are formatted with `${prefix}--${pkg}--${basename}`
+- **WHEN** a source entry includes `prefix=work` and a package `foo` provides `bin/tool`
+- **THEN** the package link is named `bin/work--foo--tool`
+
+#### Scenario: Preserving a bare name with an inferred prefix
+- **WHEN** a source without an explicit prefix provides a unique `bin/tool`
+- **THEN** the link is named `bin/tool`
+
+#### Scenario: Preserving a bare name for a root-level overlay command
+- **WHEN** a `refactor --as=dev` overlay provides an otherwise unique `bin/tool` directly under its root
+- **THEN** the link is named `bin/tool`
 
 ### Requirement: Orphaned Symlink Pruning
 
-During apply mode, the script SHALL inspect destination category directories and
-prune any managed symlink whose canonical target resolves into any configured source
-directory but is no longer present in discovered candidate packages.
+Apply SHALL prune obsolete symlinks only when ownership is supported by a configured source or an exact link-and-target match in a verified prior manifest bound to the current target. An entry with unknown ownership MUST remain unchanged. Pruning includes superseded managed names and SHALL occur only after the entire link plan has passed preflight.
 
 #### Scenario: Pruning symlink when source or package is unconfigured
-- **WHEN** a symlink in the target directory points to a package file inside a source that was removed from `sources.list` or deleted from disk
-- **THEN** the symlink is removed during apply mode
+- **WHEN** a managed link points into a removed or deleted source and its ownership can still be established
+- **THEN** apply removes the stale link
+
+#### Scenario: Pruning a superseded link after a sequence or prefix change
+- **WHEN** a managed profile receives a new name after a source setting changes
+- **THEN** apply removes the previous link and creates the link with the new name
+
+#### Scenario: Unrelated dangling symlink
+- **WHEN** a stale-looking symlink points to a missing file and there is no ownership evidence
+- **THEN** apply preserves the dangling symlink
+
+### Requirement: Final Link Plan Preflight
+
+Before pruning or installing links, the CLI SHALL validate every final destination after applying existing naming and fallback rules. It MUST reject conflicting sources that still resolve to the same destination and report that path and both sources. When configured source prefixes can disambiguate the conflict, the diagnostic SHALL mention `prefix=`.
+
+#### Scenario: Equal fallback namespaces across roots
+- **WHEN** distinct sources both lead to a final `bin/pkg--tool` destination
+- **THEN** apply fails with both source paths named and neither prunes nor installs target links
+
+### Requirement: Explicit Empty Refactor Category
+
+Refactor SHALL reconcile a supplied category even if its directory is empty, applying the normal ownership and collision rules. Categories omitted from the invocation SHALL retain their existing overlay links.
+
+#### Scenario: Emptying an overlay without touching an omitted category
+- **WHEN** refactor is given an empty `bin` directory for an installed overlay but no `profile.d` directory
+- **THEN** the overlay's owned binary links are pruned and its existing profile links are retained

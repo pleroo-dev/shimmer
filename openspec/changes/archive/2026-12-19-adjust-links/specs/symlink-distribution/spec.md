@@ -28,7 +28,7 @@ Files under `profile.d` SHALL link as `${padded_seq}--${prefix}--${pkg}--${basen
 
 ### Requirement: Multi-Source Package Traversal and Sequencing
 
-Package discovery SHALL scan active `sources.list` roots in ascending `sequence` order, giving earlier sequences canonical precedence while applying collision rules. Default `<parent>-<source_basename>` prefixes SHALL NOT namespace unique non-`profile.d` links; explicit `prefix` or `as` attributes SHALL namespace non-`profile.d` links as `${prefix}--${pkg}--${basename}` (or `${prefix}--${basename}` for root sources).
+Package discovery SHALL scan active `sources.list` roots in ascending `sequence` order, giving earlier sequences canonical precedence while applying collision rules. Default `<parent>-<source_basename>` prefixes SHALL NOT namespace unique non-`profile.d` links; explicit `prefix` or `as` attributes SHALL namespace package links as `${prefix}--${pkg}--${basename}`, while root-level links SHALL use `${basename}`.
 
 #### Scenario: Sequential source traversal
 - **WHEN** `sources.list` defines multiple source directories with sequence numbers
@@ -41,6 +41,10 @@ Package discovery SHALL scan active `sources.list` roots in ascending `sequence`
 #### Scenario: Preserving bare bin symlinks under default source prefix
 - **WHEN** a source entry omits `prefix` and `as` (receiving the default `<parent>-<source_basename>` prefix) and provides a unique binary `bin/foo-thang`
 - **THEN** a bare relative symlink named `foo-thang` is created in `${TARGET_DIR}/bin/`
+
+#### Scenario: Preserving bare bin symlinks for refactor overlays
+- **WHEN** a `refactor --as=copilot` overlay provides a root-level binary named `copilot`
+- **THEN** a bare relative symlink named `copilot` is created in `${TARGET_DIR}/bin/`
 
 ### Requirement: Orphaned Symlink Pruning
 

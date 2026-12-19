@@ -55,3 +55,18 @@ common_teardown() {
     rm -rf "${TEST_DIR}"
   fi
 }
+
+manifest_to_legacy() {
+  local manifest="$1" ck
+  sed '1d;3d' "$manifest" > "${manifest}.legacy" || return
+  mv "${manifest}.legacy" "$manifest" || return
+  ck="$(cksum < "$manifest")" || return
+  printf '%s\n' "${ck%% *}" > "${manifest%/*}/manifest.cksum"
+}
+
+manifest_verify_snapshot() {
+  local header ck
+  IFS=$'\t' read -r header ck < "$1" || return
+  [ "$header" = '#shimmer-manifest-v1' ] || return
+  [ "$ck" = "$(tail -n +2 "$1" | cksum | cut -d ' ' -f 1)" ]
+}

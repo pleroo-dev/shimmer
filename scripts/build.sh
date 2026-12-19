@@ -1,6 +1,14 @@
 #!/usr/bin/env sh
 set -eu
 
+case "${1:-}" in
+  "" | --check) ;;
+  *)
+    printf 'Usage: %s [--check]\n' "$0" >&2
+    exit 2
+    ;;
+esac
+
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 OUTPUT_DIR="${REPO_ROOT}/bin"
 OUTPUT_BIN="${OUTPUT_DIR}/shimmer"
@@ -23,7 +31,11 @@ HEADER_EOF
 for mod in log lock source refactor opts link manifest main; do
   mod_path="${REPO_ROOT}/lib/${mod}.sh"
   if test -f "${mod_path}"; then
-    grep -Ev '^# shellcheck' "${mod_path}" >>"${TMP_BIN}"
+    awk '
+      /^# shellcheck/ { next }
+      !started && /^[[:space:]]*$/ { next }
+      { started = 1; print }
+    ' "${mod_path}" >>"${TMP_BIN}"
     printf '\n' >>"${TMP_BIN}"
   else
     printf 'Error: module %s not found\n' "${mod_path}" >&2
@@ -36,10 +48,13 @@ cat <<'ENTRYPOINT_EOF' >>"${TMP_BIN}"
 main "$@"
 ENTRYPOINT_EOF
 
-if command -v shfmt >/dev/null 2>&1; then
-  shfmt -ln posix -i 2 -ci -w "${TMP_BIN}"
-fi
-
 chmod 0755 "${TMP_BIN}"
+if test "${1:-}" = --check; then
+  if test -x "${OUTPUT_BIN}" && cmp -s "${TMP_BIN}" "${OUTPUT_BIN}"; then
+    exit 0
+  fi
+  printf 'Error: bin/shimmer is stale; run mise run build and include the rebuilt executable.\n' >&2
+  exit 1
+fi
 mv -f "${TMP_BIN}" "${OUTPUT_BIN}"
 printf 'Successfully built %s\n' "${OUTPUT_BIN}"

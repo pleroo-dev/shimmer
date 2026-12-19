@@ -154,8 +154,8 @@ EOF
   # Sub-package sharing root basename still retains its package segment
   [ -L "${TEST_DIR}/target/profile.d/50--${root_pfx}--myroot--sub.sh" ]
 
-  # Explicit as= prefixes bin, whereas default prefix leaves unique bin bare
-  [ -L "${TEST_DIR}/target/bin/iterm-utils--imgcat" ]
+  # Root overlays use bare basenames; default prefix leaves unique bin bare
+  [ -L "${TEST_DIR}/target/bin/imgcat" ]
   [ -L "${TEST_DIR}/target/bin/barecmd" ]
 }
 

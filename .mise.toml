@@ -1,17 +1,19 @@
 [env]
 MISE_JOBS = "${MISE_JOBS:-4}"
-SHIMMER_SHELL_COMPARE = "/opt/dash_0.5.12/bin/dash"
-SHIMMER_SHELL_MATCH = "bash*|dash*|ksh*|mksh*|yash*"
 SHIMMER_DOCKER_IMAGE = "shimmer-test"
 
 [tools]
-bats = "1.14.0"
+apm = "1"
+bats = "1"
 gum = "2"
+npm = "11"
 shellcheck = "0"
 shfmt = "3"
 markdownlint-cli2 = "0"
+"npm:openspec" = "2"
 "aqua:ko1nksm/getoptions" = "3"
 "aqua:ko1nksm/getoptions/gengetoptions" = "3"
+# "pypi:calver" = "2025.10.20"
 
 [tasks.build]
 description = "Build standalone shimmer executable"
@@ -49,11 +51,11 @@ run = "shellcheck -s sh bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/
 
 [tasks.fmt]
 description = "Format shell scripts with shfmt"
-run = "shfmt -ln posix -i 2 -ci -w bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
+run = "shfmt -ln posix -i 2 -ci -w profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
 
 [tasks."lint:fmt"]
 description = "Check shell formatting with shfmt"
-run = "shfmt -ln posix -i 2 -ci -d bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
+run = "shfmt -ln posix -i 2 -ci -d profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
@@ -61,8 +63,12 @@ run = "markdownlint-cli2 README.md CONTRIBUTING.md '.github/**/*.md' 'openspec/*
 
 [tasks.ci]
 description = "Run full continuous integration verification suite"
-depends = ["lint", "lint:fmt", "lint:md", "test"]
-run = "openspec validate --specs --strict"
+depends = ["lint", "lint:fmt", "lint:md"]
+run = [
+  "scripts/build.sh --check",
+  "bats -r test",
+  "openspec validate --specs --strict",
+]
 
 [tasks."ci::docker:build"]
 description = "Build container test image"
@@ -116,18 +122,22 @@ arg "<family>"
 '''
 description = "Run custom shell match pattern in container"
 depends = ["ci::docker:describe"]
-run = 'echoscripts/run-docker-matrix.sh ${usage_family}'
+run = 'scripts/run-docker-matrix.sh --match "${usage_family}"'
 
 [tasks."ci::docker"]
 description = "Run container multi-shell matrix across 4 concurrent shards"
-depends = [
-  "ci::docker:bash",
-  "ci::docker:dash",
-  "ci::docker:ksh",
-  "ci::docker:yash",
-]
+usage = '''
+flag "--match <pattern>" help="Run only shells matching this pattern"
+'''
+run = '''
+if test -n "${usage_match:-${SHIMMER_SHELL_MATCH:-}}"; then
+  exec mise run ci::docker:custom "${usage_match:-${SHIMMER_SHELL_MATCH}}"
+fi
+exec mise run ci::docker:bash ::: ci::docker:dash ::: ci::docker:ksh ::: ci::docker:yash
+'''
 
 [tasks."ci:all"]
 description = "Run standard CI checks followed by multi-shell container matrix verification"
-depends = ["ci", "ci::docker"]
+depends = ["ci"]
+run = "mise run ci::docker"
 

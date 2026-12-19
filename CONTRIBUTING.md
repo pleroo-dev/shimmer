@@ -50,6 +50,10 @@ mise run fmt        # Apply POSIX shell formatting
 mise run lint:md    # Lint markdown documentation and specs
 ```
 
+After editing shell modules, run `mise run fmt` and `mise run build`, then
+include the regenerated `bin/shimmer` with your changes. CI compares it with
+a fresh build without rewriting it.
+
 ## The OpenSpec-Driven Philosophy
 
 `shimmer` uses OpenSpec to keep system behavior predictable and thoroughly

@@ -161,3 +161,75 @@ teardown() {
   [ ! -L "${TARGET_DIR}/bin/tool1" ]
   [ -L "${TARGET_DIR}/bin/tool2" ]
 }
+
+@test "failed source batches leave the registry and links unchanged" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TEST_DIR}/existing/pkg/bin" "${TEST_DIR}/valid/pkg/bin"
+  touch "${TEST_DIR}/existing/pkg/bin/existing" "${TEST_DIR}/valid/pkg/bin/new-tool"
+  ./bin/shimmer dir add "${TEST_DIR}/existing"
+  registry="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  cp "$registry" "${TEST_DIR}/before"
+
+  run ./bin/shimmer dir add "${TEST_DIR}/valid" "${TEST_DIR}/missing"
+  [ "$status" -ne 0 ]
+  cmp "$registry" "${TEST_DIR}/before"
+  [ ! -L "${TARGET_DIR}/bin/new-tool" ]
+}
+
+@test "dir rm preflights remaining sources before removing any links" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TEST_DIR}/removed/pkg/bin" "${TEST_DIR}/remaining/pkg/profile.d"
+  touch "${TEST_DIR}/removed/pkg/bin/old"
+  ./bin/shimmer dir add "${TEST_DIR}/removed" "${TEST_DIR}/remaining"
+  registry="${XDG_CONFIG_HOME}/shimmer/sources.list"
+  cp "$registry" "${TEST_DIR}/before"
+  mkdir -p "${TARGET_DIR}/profile.d"
+  touch "${TEST_DIR}/remaining/pkg/profile.d/new.sh"
+  printf 'external\n' > "${TARGET_DIR}/profile.d/50--${TEST_DIR##*/}-remaining--pkg--new.sh"
+
+  run ./bin/shimmer dir rm "${TEST_DIR}/removed"
+  [ "$status" -ne 0 ]
+  cmp "$registry" "${TEST_DIR}/before"
+  [ -L "${TARGET_DIR}/bin/old" ]
+}
+
+@test "registry distinguishes sibling prefixes and round-trips comma paths" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TEST_DIR}/source-one/pkg/bin" "${TEST_DIR}/source/pkg/bin" "${TEST_DIR}/tools,old/pkg/bin"
+  touch "${TEST_DIR}/source-one/pkg/bin/one" "${TEST_DIR}/source/pkg/bin/two" "${TEST_DIR}/tools,old/pkg/bin/three"
+  ./bin/shimmer dir add "${TEST_DIR}/source-one" "${TEST_DIR}/source" "${TEST_DIR}/tools,old"
+  [ -L "${TARGET_DIR}/bin/one" ]
+  [ -L "${TARGET_DIR}/bin/two" ]
+  [ -L "${TARGET_DIR}/bin/three" ]
+  run ./bin/shimmer dir list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"${TEST_DIR}/tools,old (sequence="* ]]
+
+  ./bin/shimmer dir rm "${TEST_DIR}/tools,old" "${TEST_DIR}/source"
+  [ ! -L "${TARGET_DIR}/bin/two" ]
+  [ ! -L "${TARGET_DIR}/bin/three" ]
+  [ -L "${TARGET_DIR}/bin/one" ]
+}
+
+@test "a prior manifest from a different target or a legacy pair does not establish ownership" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/first"
+  mkdir -p "${TEST_DIR}/registered/pkg/bin" "${TEST_DIR}/second/bin"
+  touch "${TEST_DIR}/registered/pkg/bin/old"
+  ./bin/shimmer dir add "${TEST_DIR}/registered"
+  manifest="${XDG_STATE_HOME}/shimmer/manifest.tsv"
+  cp "$manifest" "${TEST_DIR}/bound"
+  printf '[sources]\npath=%s\n' "${SANDBOX}" > "${XDG_CONFIG_HOME}/shimmer/sources.list"
+  ln -s "${TEST_DIR}/registered/pkg/bin/old" "${TEST_DIR}/second/bin/old"
+
+  ./bin/shimmer apply --target-dir="${TEST_DIR}/second" bin
+  [ -L "${TEST_DIR}/second/bin/old" ]
+
+  cp "${TEST_DIR}/bound" "$manifest"
+  manifest_to_legacy "$manifest"
+  ./bin/shimmer apply bin
+  [ -L "${TEST_DIR}/first/bin/old" ]
+}

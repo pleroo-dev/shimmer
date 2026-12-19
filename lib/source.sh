@@ -1,473 +1,345 @@
 # shellcheck shell=sh disable=SC2034
 
 # @name source
-# @brief Persistent source directory management module for shimmer.
-# @description Manages configured source roots in sources.list, parsing [sources]
-# section, sequence ordering, prefix overrides, tilde expansion,
-# and providing directory add, remove, and list functionality.
+# @brief Reads and atomically updates the package source registry.
 
 SOURCE__CONFIG_FILE=""
 SOURCE__ACTIVE_SOURCES=""
 
-# @description Computes default <parent>-<source_basename> prefix from a canonical path.
+# @description Computes default <parent>-<source_basename> prefix.
 # @arg $1 string Canonical directory path
-# @return 0 on success, emits default prefix to stdout
 source__default_prefix() {
   _dp_path="${1%/}"
   _dp_base="${_dp_path##*/}"
   _dp_parent="${_dp_path%/*}"
-  if test "${_dp_parent}" = "${_dp_path}"; then
-    _dp_parent=""
-  fi
   _dp_parent_base="${_dp_parent##*/}"
-  if test -n "${_dp_parent_base}"; then
+  if test "${_dp_parent}" != "${_dp_path}" && test -n "${_dp_parent_base}"; then
     printf '%s-%s\n' "${_dp_parent_base}" "${_dp_base}"
   else
     printf '%s\n' "${_dp_base:--}"
   fi
-  return 0
 }
 
-# @description Resolves the active sources.list file path.
-# @arg $1 string Optional state directory override
-# @return 0 on success, emits resolved path to stdout
+# @description Resolves the active registry, preferring XDG config over legacy state.
 source__file_path() {
-  _state_dir="${1:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}}"
-  _config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer"
-  _config_file="${_config_dir}/sources.list"
-  _state_file="${_state_dir}/shimmer/sources.list"
-
-  if test -f "${_config_file}"; then
-    printf '%s\n' "${_config_file}"
-  elif test -f "${_state_file}"; then
-    printf '%s\n' "${_state_file}"
-  else
-    printf '%s\n' "${_config_file}"
+  _sf_state="${1:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}}"
+  _sf_config="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer/sources.list"
+  _sf_legacy="${_sf_state}/shimmer/sources.list"
+  if test ! -f "${_sf_config}" && test -f "${_sf_legacy}"; then
+    _sf_config="${_sf_legacy}"
   fi
-  return 0
+  if test -L "${_sf_config}"; then
+    realpath "${_sf_config}"
+  else
+    printf '%s\n' "${_sf_config}"
+  fi
 }
 
-# @description Reads and parses the active sources.list configuration.
-# @arg $1 string Optional custom sources file path
-# @return 0 on success
-source__read() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
-  fi
-  SOURCE__CONFIG_FILE="${_file}"
-  SOURCE__ACTIVE_SOURCES=""
+_source__is_declarative() {
+  grep -Eq '^[[:space:]]*\[' "$1"
+}
 
-  test -f "${_file}" || return 0
-
-  # Check if legacy non-section format or declarative [sources] format
-  if ! grep -Eq '^[[:space:]]*\[' "${_file}" 2>/dev/null; then
-    # Legacy flat file
-    while IFS= read -r _line || test -n "${_line}"; do
-      _line="${_line%"${_line##*[![:space:]]}"}"
-      _line="${_line#"${_line%%[![:space:]]*}"}"
-      case "${_line}" in
-        "" | "#"*) continue ;;
-      esac
-      _p="${_line}"
-      case "${_p}" in
-        "~") _p="${HOME}" ;;
-        '~'/*) _p="${HOME}/${_p#'~'/}" ;;
-      esac
-      if test -d "${_p}"; then
-        _canon="$(realpath "${_p}" 2>/dev/null || printf '%s' "${_p}")"
-        _pfx="$(source__default_prefix "${_canon}")"
-        SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_canon}	50	${_pfx}	0
-"
-      else
-        printf 'Warning: Configured source directory does not exist: %s\n' "${_p}" >&2
-      fi
-    done <"${_file}"
-    return 0
-  fi
-
-  _parsed="$(HOME="${HOME}" awk '
-    BEGIN {
-      section = "sources"
-      home = ENVIRON["HOME"]
+# Emits physical line number, path, sequence, and prefix. Keeping line numbers
+# lets mutations preserve unmodified line content and sections.
+_source__records() {
+  test -f "$1" || return 0
+  _sr_flat=1
+  if _source__is_declarative "$1"; then _sr_flat=0; fi
+  awk -v flat="${_sr_flat}" '
+    function trim(s) {
+      sub(/^[ \t\r]+/, "", s)
+      sub(/[ \t\r]+$/, "", s)
+      return s
     }
+    function attribute(word,    key, v, eq) {
+      eq = index(word, "=")
+      if (eq == 0) {
+        if (path == "") path = word
+        return
+      }
+      key = tolower(substr(word, 1, eq-1))
+      v = substr(word, eq+1)
+      if (key == "path" || key == "p") path = v
+      if (key == "sequence" || key == "s" || key == "priority") seq = v
+      if (key == "prefix" || key == "pfx" || key == "as" || key == "a") prefix = v
+    }
+    BEGIN { section = "sources"; home = ENVIRON["HOME"] }
     {
-      sub(/#.*/, "")
-      sub(/^[ \t\r\n]+/, "")
-      sub(/[ \t\r\n]+$/, "")
-      if (length($0) == 0) next
-
-      if ($0 ~ /^\[[a-zA-Z0-9_-]+\]$/) {
-        sec = tolower($0)
-        gsub(/(\[|\])/, "", sec)
-        section = sec
+      line = trim($0)
+      if (line == "" || line ~ /^#/) next
+      if (!flat && line ~ /^\[[a-zA-Z0-9_-]+\]([ \t]*#.*)?$/) {
+        section = tolower(substr(line, 2, index(line, "]") - 2))
         next
       }
-
-      if (section == "sources") {
-        line = $0
-        gsub(/,/, " ", line)
-        p = ""
-        s = "50"
-        pfx = ""
-        has_custom_pfx = 0
-
-        # Tokenize preserving double-quoted strings
-        n = 0
-        len = length(line)
-        in_q = 0
-        cur_tok = ""
-        for (idx = 1; idx <= len; idx++) {
-          c = substr(line, idx, 1)
-          if (c == "\"") {
-            in_q = !in_q
-          } else if ((c == " " || c == "\t") && !in_q) {
-            if (cur_tok != "") {
-              tokens[++n] = cur_tok
-              cur_tok = ""
-            }
-          } else {
-            cur_tok = cur_tok c
-          }
+      if (section != "sources") next
+      path = ""; seq = "50"; prefix = "-"
+      if (flat) {
+        path = line
+      } else {
+        token = ""; quoted = 0
+        for (i = 1; i <= length(line); i++) {
+          c = substr(line, i, 1)
+          if (c == "\"") quoted = !quoted
+          else if (!quoted && c == "#") break
+          else if (!quoted && c ~ /[ \t,]/) {
+            if (token != "") attribute(token)
+            token = ""
+          } else token = token c
         }
-        if (cur_tok != "") {
-          tokens[++n] = cur_tok
-        }
-
-        for (i = 1; i <= n; i++) {
-          tok = tokens[i]
-          if (tok == "") continue
-          eq = index(tok, "=")
-          if (eq > 0) {
-            orig_k = tolower(substr(tok, 1, eq - 1))
-            v = substr(tok, eq + 1)
-          } else {
-            orig_k = ""
-            v = tok
-          }
-          if (orig_k == "path" || orig_k == "p" || (orig_k == "" && p == "")) {
-            p = v
-          } else if (orig_k == "sequence" || orig_k == "s" || orig_k == "priority") {
-            s = v
-          } else if (orig_k == "prefix" || orig_k == "pfx" || orig_k == "as" || orig_k == "a") {
-            pfx = v
-            has_custom_pfx = 1
-          }
-        }
-        if (p == "~") {
-          p = home
-        } else if (substr(p, 1, 2) == "~/") {
-          p = home substr(p, 2)
-        }
-        if (p != "") {
-          print "SRC\t" p "\t" s "\t" (pfx == "" ? "-" : pfx) "\t" has_custom_pfx
-        }
+        if (quoted) exit 2
+        if (token != "") attribute(token)
       }
+      if (path == "") next
+      if (path ~ /[\t\r]/ || prefix ~ /[\t\r]/) exit 2
+      if (path == "~") path = home
+      else if (substr(path, 1, 2) == "~/") path = home substr(path, 2)
+      if (seq !~ /^[0-9]+$/) seq = "50"
+      if (prefix == "") prefix = "-"
+      printf "%d\t%s\t%s\t%s\n", NR, path, seq, prefix
     }
-  ' "${_file}")"
-
-  while IFS='	' read -r _type _col1 _col2 _col3 _col4; do
-    case "${_type}" in
-      SRC)
-        _s_path="${_col1}"
-        _s_seq="${_col2}"
-        _s_pfx="${_col3}"
-        test "${_s_pfx}" = "-" && _s_pfx=""
-        _s_custom="${_col4}"
-        case "${_s_seq}" in
-          "" | *[!0-9]*) _s_seq=50 ;;
-        esac
-        if test -d "${_s_path}"; then
-          _s_canon="$(realpath "${_s_path}" 2>/dev/null || printf '%s' "${_s_path}")"
-          if test "${_s_custom}" = "1" && test -n "${_s_pfx}"; then
-            _pfx_token="${_s_pfx}"
-          else
-            _pfx_token="$(source__default_prefix "${_s_canon}")"
-            _s_custom=0
-          fi
-          SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_s_canon}	${_s_seq}	${_pfx_token}	${_s_custom}
-"
-        else
-          printf 'Warning: Configured source directory does not exist: %s\n' "${_s_path}" >&2
-        fi
-        ;;
-    esac
-  done <<EOF
-${_parsed}
-EOF
-  return 0
+  ' "$1" || {
+    log__err "Invalid source registry entry in $1"
+    return 1
+  }
 }
 
-# @description Adds one or more source directory entries to sources.list.
-# @arg $1 string Target sources file path (or empty for default)
-# @arg $@ Operands (paths, sequence=..., prefix=...)
-# @return 0 on success, 1 on invalid path
-source__add() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
+# @description Loads existing configured roots and their attributes.
+# @arg $1 string Optional registry override
+source__read() {
+  SOURCE__CONFIG_FILE="${1:-${SOURCE__READ_OVERRIDE:-}}"
+  if test -z "${SOURCE__CONFIG_FILE}"; then
+    SOURCE__CONFIG_FILE="$(source__file_path)" || return 1
   fi
-  shift || true
+  SOURCE__ACTIVE_SOURCES=""
+  _sr_entries="$(_source__records "${SOURCE__CONFIG_FILE}")" || return 1
+  while IFS='	' read -r _sr_line _sr_path _sr_seq _sr_prefix; do
+    test -n "${_sr_line}" || continue
+    if test "${_sr_path}" = "${LINK__OVERLAY_DIR:-}" && test -d "${LINK__OVERLAY_STAGE:-}"; then
+      _sr_canon="${_sr_path}"
+    elif test -d "${_sr_path}"; then
+      _sr_canon="$(realpath "${_sr_path}")" || return 1
+    else
+      log__warn "Warning: Configured source directory does not exist: ${_sr_path}"
+      continue
+    fi
+    _sr_custom=1
+    if test "${_sr_prefix}" = "-"; then
+      _sr_prefix="$(source__default_prefix "${_sr_canon}")" || return 1
+      _sr_custom=0
+    fi
+    SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_sr_canon}	${_sr_seq}	${_sr_prefix}	${_sr_custom}
+"
+  done <<EOF
+${_sr_entries}
+EOF
+}
 
-  if test $# -eq 0; then
+_source__format_value() {
+  case "$1" in
+    *'"'* | *"$(printf '\r')"* | *'	'* | *'
+'*)
+      log__err "Registry values cannot contain double quotes, tabs, or newlines: $1"
+      return 1
+      ;;
+    *[[:space:],#]*) printf '"%s"' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+_source__canonical() {
+  case "$1" in
+    "~") set -- "${HOME}" ;;
+    '~'/*) set -- "${HOME}/${1#'~'/}" ;;
+  esac
+  if test -d "$1"; then
+    realpath "$1"
+  elif command -v link__canonical_dir >/dev/null 2>&1; then
+    link__canonical_dir "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Runs in the batch writer; the caller publishes only after all entries pass.
+_source__queue_entry() {
+  _sa_path="$(_source__canonical "${_sa_path}")" || return 1
+  if ! { test -d "${_sa_path}" ||
+    { test "${_sa_path}" = "${LINK__OVERLAY_DIR:-}" && test -d "${LINK__OVERLAY_STAGE:-}"; }; }; then
+    log__err "Source directory does not exist: ${_sa_path}"
+    return 1
+  fi
+  if test -n "${_sa_seq}"; then
+    case "${_sa_seq}" in
+      *[!0-9]*)
+        log__err "Invalid source sequence: ${_sa_seq}"; return 1
+        ;;
+    esac
+  fi
+  _sa_value="$(_source__format_value "${_sa_path}")" || return 1
+  _sa_entry="path=${_sa_value}${_sa_seq:+ sequence=${_sa_seq}}"
+  if test -n "${_sa_prefix}"; then
+    _sa_value="$(_source__format_value "${_sa_prefix}")" || return 1
+    _sa_entry="${_sa_entry} ${_sa_prefix_key}=${_sa_value}"
+  fi
+  case "${_sa_known}" in
+    *"
+${_sa_path}
+"*) return 0 ;;
+  esac
+  _sa_known="${_sa_known}${_sa_path}
+"
+  _sa_additions="${_sa_additions}${_sa_entry}
+"
+}
+
+# @description Validates and adds a batch in one registry replacement.
+# @arg $1 string Registry path or empty for default
+# @arg $@ string Directory paths and attributes
+source__add() (
+  _sa_file="${1:-}"
+  shift
+  if test -z "${_sa_file}"; then _sa_file="$(source__file_path)" || return 1; fi
+  if test "$#" -eq 0; then
     log__err "shimmer dir add requires at least one directory argument"
     return 1
   fi
+  _sa_known='
+'
+  _sa_existing="$(_source__records "${_sa_file}")" || return 1
+  while IFS='	' read -r _sa_nr _sa_old _sa_attrs; do
+    test -n "${_sa_nr}" || continue
+    _sa_old="$(_source__canonical "${_sa_old}")" || return 1
+    _sa_known="${_sa_known}${_sa_old}
+"
+  done <<EOF
+${_sa_existing}
+EOF
 
-  _parent_dir="${_file%/*}"
-  test -d "${_parent_dir}" || mkdir -p "${_parent_dir}"
-  test -f "${_file}" || touch "${_file}"
-
-  _curr_path=""
-  _curr_seq=""
-  _curr_pfx=""
-  _curr_pfx_key="prefix"
-
-  _commit_entry() {
-    test -n "${_curr_path}" || return 0
-    _e_path="${_curr_path}"
-    case "${_e_path}" in
-      "~") _e_path="${HOME}" ;;
-      '~'/*) _e_path="${HOME}/${_e_path#'~'/}" ;;
-    esac
-
-    _canon="$(realpath "${_e_path}" 2>/dev/null || true)"
-    if test -z "${_canon}" || test ! -d "${_canon}"; then
-      log__err "Source directory does not exist: ${_curr_path}"
-      return 1
-    fi
-
-    _formatted="path=${_canon}"
-    case "${_canon}" in
-      *[[:space:]]*) _formatted="path=\"${_canon}\"" ;;
-    esac
-    if test -n "${_curr_seq}"; then
-      _formatted="${_formatted} sequence=${_curr_seq}"
-    fi
-    if test -n "${_curr_pfx}"; then
-      _pfx_key="prefix"
-      test "${_curr_pfx_key}" = "as" && _pfx_key="as"
-      case "${_curr_pfx}" in
-        *[[:space:]]*) _formatted="${_formatted} ${_pfx_key}=\"${_curr_pfx}\"" ;;
-        *) _formatted="${_formatted} ${_pfx_key}=${_curr_pfx}" ;;
-      esac
-    fi
-
-    # Deduplicate: check if path is already configured in file
-    if grep -Fq "${_canon}" "${_file}" 2>/dev/null; then
-      return 0
-    fi
-
-    if grep -Eq '^[[:space:]]*\[sources\]' "${_file}" 2>/dev/null; then
-      _tmp="${_file}.tmp.$$"
-      awk -v entry="${_formatted}" '
-        BEGIN { inserted = 0 }
-        /^[ \t]*\[sources\]/ {
-          print $0
-          print entry
-          inserted = 1
-          next
-        }
-        { print }
-        END {
-          if (inserted == 0) {
-            print "[sources]"
-            print entry
-          }
-        }
-      ' "${_file}" >"${_tmp}"
-      mv -f "${_tmp}" "${_file}"
-    elif grep -Eq '^[[:space:]]*\[' "${_file}" 2>/dev/null; then
-      _tmp="${_file}.tmp.$$"
-      printf '[sources]\n%s\n' "${_formatted}" | cat - "${_file}" >"${_tmp}"
-      mv -f "${_tmp}" "${_file}"
-    else
-      if test -s "${_file}"; then
-        _tmp="${_file}.tmp.$$"
-        {
-          printf '[sources]\n'
-          while IFS= read -r _old_line || test -n "${_old_line}"; do
-            _trimmed="${_old_line#"${_old_line%%[![:space:]]*}"}"
-            _trimmed="${_trimmed%"${_trimmed##*[![:space:]]}"}"
-            case "${_trimmed}" in
-              "" | "#"*)
-                printf '%s\n' "${_old_line}"
-                ;;
-              path=* | p=*)
-                printf '%s\n' "${_old_line}"
-                ;;
-              *)
-                case "${_trimmed}" in
-                  *[[:space:]]*) printf 'path="%s"\n' "${_trimmed}" ;;
-                  *) printf 'path=%s\n' "${_trimmed}" ;;
-                esac
-                ;;
-            esac
-          done <"${_file}"
-          printf '%s\n' "${_formatted}"
-        } >"${_tmp}"
-        mv -f "${_tmp}" "${_file}"
-      else
-        printf '[sources]\n%s\n' "${_formatted}" >>"${_file}"
-      fi
-    fi
-    return 0
-  }
-
-  while test $# -gt 0; do
-    _op="$1"
-    shift
-    _k=""
-    _v=""
-    case "${_op}" in
-      *=*)
-        _k="${_op%%=*}"
-        _v="${_op#*=}"
-        ;;
+  _sa_additions="" _sa_path="" _sa_seq="" _sa_prefix="" _sa_prefix_key=prefix
+  for _sa_operand; do
+    case "${_sa_operand}" in
+      sequence=* | s=* | priority=*) _sa_seq="${_sa_operand#*=}" ;;
+      prefix=* | P=*) _sa_prefix="${_sa_operand#*=}" _sa_prefix_key=prefix ;;
+      as=* | a=*) _sa_prefix="${_sa_operand#*=}" _sa_prefix_key=as ;;
       *)
-        _v="${_op}"
-        ;;
-    esac
-
-    case "${_k}" in
-      path | p)
-        if test -n "${_curr_path}"; then
-          _commit_entry || return 1
-          _curr_path=""
-          _curr_seq=""
-          _curr_pfx=""
+        if test -n "${_sa_path}"; then
+          _source__queue_entry || return 1
+          _sa_seq="" _sa_prefix="" _sa_prefix_key=prefix
         fi
-        _curr_path="${_v}"
-        ;;
-      sequence | s | priority)
-        _curr_seq="${_v}"
-        ;;
-      prefix | P)
-        _curr_pfx="${_v}"
-        _curr_pfx_key="prefix"
-        ;;
-      as | a)
-        _curr_pfx="${_v}"
-        _curr_pfx_key="as"
-        ;;
-      "")
-        if test -n "${_curr_path}"; then
-          _commit_entry || return 1
-          _curr_path=""
-          _curr_seq=""
-          _curr_pfx=""
+        case "${_sa_operand}" in
+          path=* | p=*) _sa_path="${_sa_operand#*=}" ;;
+          *=*)
+            log__err "Unknown attribute: ${_sa_operand}"; return 1
+            ;;
+          *) _sa_path="${_sa_operand}" ;;
+        esac
+        if test -z "${_sa_path}"; then
+          log__err "Empty source directory path"
+          return 1
         fi
-        _curr_path="${_v}"
-        ;;
-      *)
-        log__err "Unknown attribute: ${_op}"
-        return 1
         ;;
     esac
   done
-
-  _commit_entry || return 1
-  return 0
-}
-
-# @description Removes source directory entries from sources.list.
-# @arg $1 string Target sources file path (or empty for default)
-# @arg $@ Directories to remove
-# @return 0 on success
-source__remove() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
+  if test -z "${_sa_path}"; then
+    log__err "shimmer dir add requires a source directory"
+    return 1
   fi
-  shift || true
+  _source__queue_entry || return 1
+  test -n "${_sa_additions}" || return 0
 
-  test -f "${_file}" || return 0
-
-  while test $# -gt 0; do
-    _operand="$1"
-    shift
-    case "${_operand}" in
-      "~") _operand="${HOME}" ;;
-      '~'/*) _operand="${HOME}/${_operand#'~'/}" ;;
-    esac
-    _canon="$(realpath "${_operand}" 2>/dev/null || printf '%s' "${_operand}")"
-
-    _tmp="${_file}.tmp.$$"
-    awk -v target="${_canon}" -v home="${HOME}" '
-      {
-        line = $0
-        sub(/#.*/, "", line)
-        sub(/^[ \t]+/, "", line)
-        sub(/[ \t]+$/, "", line)
-        if (line ~ /^\[.*\]$/) {
-          print $0
-          next
-        }
-        p = ""
-        n = 0
-        len = length(line)
-        in_q = 0
-        cur_tok = ""
-        for (idx = 1; idx <= len; idx++) {
-          c = substr(line, idx, 1)
-          if (c == "\"") {
-            in_q = !in_q
-          } else if ((c == " " || c == "\t") && !in_q) {
-            if (cur_tok != "") {
-              tokens[++n] = cur_tok
-              cur_tok = ""
-            }
-          } else {
-            cur_tok = cur_tok c
-          }
-        }
-        if (cur_tok != "") {
-          tokens[++n] = cur_tok
-        }
-
-        for (i = 1; i <= n; i++) {
-          tok = tokens[i]
-          tok_lower = tolower(tok)
-          if (tok_lower ~ /^(path|p)=/) {
-            sub(/^[a-zA-Z]+=[ \t]*/, "", tok)
-            p = tok
-            break
-          } else if (tok !~ /=/ && p == "") {
-            p = tok
-            break
-          }
-        }
-        if (p == "~") {
-          p = home
-        } else if (substr(p, 1, 2) == "~/") {
-          p = home substr(p, 2)
-        }
-        if (p == target) next
-        print $0
+  mkdir -p "${_sa_file%/*}" || return 1
+  _sa_tmp="$(mktemp "${_sa_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_sa_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  if test -f "${_sa_file}" && _source__is_declarative "${_sa_file}"; then
+    SHIMMER_SOURCE_ADDITIONS="${_sa_additions}" awk '
+      { lines[NR] = $0 }
+      /^[ \t]*\[/ {
+        if (tolower($0) ~ /^[ \t]*\[sources\]([ \t]*(#.*)?)$/ && !start) start = NR
       }
-    ' "${_file}" >"${_tmp}"
-    mv -f "${_tmp}" "${_file}"
+      END {
+        if (!start) printf "[sources]\n%s", ENVIRON["SHIMMER_SOURCE_ADDITIONS"]
+        for (i = 1; i <= NR; i++) {
+          print lines[i]
+          if (i == start) printf "%s", ENVIRON["SHIMMER_SOURCE_ADDITIONS"]
+        }
+      }
+    ' "${_sa_file}" >"${_sa_tmp}" || return 1
+  else
+    {
+      printf '[sources]\n'
+      if test -f "${_sa_file}"; then
+        while IFS= read -r _sa_line || test -n "${_sa_line}"; do
+          _sa_trim="${_sa_line#"${_sa_line%%[![:space:]]*}"}"
+          _sa_trim="${_sa_trim%"${_sa_trim##*[![:space:]]}"}"
+          case "${_sa_trim}" in
+            "" | "#"*) printf '%s\n' "${_sa_line}" ;;
+            *)
+              _sa_value="$(_source__format_value "${_sa_trim}")" || return 1
+              printf 'path=%s\n' "${_sa_value}"
+              ;;
+          esac
+        done <"${_sa_file}"
+      fi
+      printf '%s' "${_sa_additions}"
+    } >"${_sa_tmp}" || return 1
+  fi
+  mv -f "${_sa_tmp}" "${_sa_file}"
+)
+
+# @description Removes exact canonical matches without changing unrelated entries.
+# @arg $1 string Registry path or empty for default
+# @arg $@ string Directory paths to remove
+source__remove() (
+  _sd_file="${1:-}"
+  shift
+  if test -z "${_sd_file}"; then _sd_file="$(source__file_path)" || return 1; fi
+  _sd_paths='
+'
+  for _sd_operand; do
+    _sd_canon="$(_source__canonical "${_sd_operand}")" || return 1
+    _sd_paths="${_sd_paths}${_sd_canon}
+"
   done
-  return 0
-}
+  _sd_entries="$(_source__records "${_sd_file}")" || return 1
+  _sd_drop=""
+  while IFS='	' read -r _sd_nr _sd_path _sd_attrs; do
+    test -n "${_sd_nr}" || continue
+    _sd_canon="$(_source__canonical "${_sd_path}")" || return 1
+    case "${_sd_paths}" in
+      *"
+${_sd_canon}
+"*) _sd_drop="${_sd_drop} ${_sd_nr}" ;;
+    esac
+  done <<EOF
+${_sd_entries}
+EOF
+  if test -z "${_sd_drop}"; then
+    log__warn "No matching source directories were registered."
+    return 0
+  fi
+  _sd_tmp="$(mktemp "${_sd_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_sd_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  awk -v drop="${_sd_drop}" '
+    BEGIN { n = split(drop, items, " "); for (i = 1; i <= n; i++) skip[items[i]] = 1 }
+    !(NR in skip)
+  ' "${_sd_file}" >"${_sd_tmp}" || return 1
+  mv -f "${_sd_tmp}" "${_sd_file}"
+)
 
-# @description Prints configured sources line by line.
-# @arg $1 string Optional sources file path
-# @return 0
+# @description Prints configured sources and their attributes.
+# @arg $1 string Optional registry override
 source__list() {
-  _file="${1:-}"
-  source__read "${_file}"
-
+  source__read "${1:-}" || return 1
   if test -z "${SOURCE__ACTIVE_SOURCES}"; then
     printf 'No sources configured.\n'
     return 0
   fi
-
-  while IFS='	' read -r _src _seq _pfx _custom; do
-    test -n "${_src}" || continue
-    printf '%s (sequence=%s, prefix=%s)\n' "${_src}" "${_seq}" "${_pfx}"
+  while IFS='	' read -r _sl_src _sl_seq _sl_prefix _sl_custom; do
+    test -n "${_sl_src}" || continue
+    printf '%s (sequence=%s, prefix=%s)\n' "${_sl_src}" "${_sl_seq}" "${_sl_prefix}"
   done <<EOF
 ${SOURCE__ACTIVE_SOURCES}
 EOF
-  return 0
 }

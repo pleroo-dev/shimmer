@@ -45,6 +45,10 @@ path=/opt/corp-tools sequence=20 as=corp
 When `prefix=` (or `as=`) is omitted, Shimmer derives `<parent>-<source_basename>` from
 the canonical `realpath` of the source directory (falling back to `<source_basename>`
 when the parent directory is `/`).
+Quote registry values containing spaces, commas, or `#`, for example
+`path="/work/tools,old"`. `shimmer dir add` writes those quotes automatically.
+It validates the entire batch before modifying the registry. Double quotes,
+tabs, and line breaks cannot be stored inside a value.
 
 ## Linking & Collision Rules
 
@@ -62,8 +66,8 @@ when the parent directory is `/`).
   - Unique commands across packages are linked as bare `${basename}` when no
     explicit `prefix=`/`as=` override is configured on the source.
   - When `prefix=` or `as=` is explicitly set on a source, links are namespaced
-    as `${prefix}--${pkg}--${basename}` (or `${prefix}--${basename}` for root
-    overlays).
+    as `${prefix}--${pkg}--${basename}` for package sources. Root overlays
+    use the bare `${basename}` unless a collision requires a fallback.
   - If a duplicate command name is provided by multiple packages, `shimmer`
     falls back to creating namespaced links (`${pkg}--${basename}`) for all
     instances and issues a conflict warning to `stderr`.
@@ -74,9 +78,15 @@ When an item already exists at the destination path and does not point into the
 source repository (such as an external executable or external symlink):
 
 - `shimmer` preserves the existing file or symlink unmodified.
-- The incoming package source is linked with the fallback `${pkg}--${basename}`
-  name.
+- For a bare binary name, the incoming package source uses the fallback
+  `${pkg}--${basename}` if that name is available.
 - An informative warning is emitted to `stderr`.
+
+If the fallback is occupied by an unmanaged item, or two packages still map to
+the same final name, Shimmer reports the conflict before changing any links.
+Use distinct `prefix=` values for registered sources when their package names
+overlap. Shimmer leaves unrelated dangling symlinks alone: a missing target
+does not by itself make a link safe to remove.
 
 ## Command-Line Syntax
 
@@ -95,7 +105,7 @@ shimmer [OPTIONS] [CATEGORIES...]
 | `--source-dir=<path>` | Auto | Source repository root. |
 | `--target-dir=<path>` | `${HOME}/.local` | Destination prefix root. |
 | `--state-dir=<path>` | `${HOME}/.local/state` | Directory for lock files. |
-| `--max-cksum=<bytes>` | `1048576` | Max size for content checksumming (1MB). |
+| `--max-cksum=<bytes>` | `1048576` | Maximum file size for recording a content checksum (1 MiB by default). |
 | `-a, --as=<name>` | Auto | Overlay namespace identity for `refactor` mode. |
 | `-b, --bin=<files>` | None | Binary files or directories to link into overlay `bin/`. |
 | `-p, --profile=<files>` | None | Profile scripts or directories to link into overlay `profile.d/`. |
@@ -119,9 +129,11 @@ shimmer refactor --as=devops \
 Features:
 - **Universal `--as` Identity**: Sets the overlay package name and prefix. If omitted, it is inferred from Git repository root or parent directory name.
 - **Directory Expansion**: Passing a directory directly to `--bin` or `--profile` expands all contained regular files.
+  Passing an empty directory clears that overlay category; omitting the option
+  keeps the category unchanged.
 - **Inline Renaming**: Using `FILE:alias` syntax links the command under the custom alias name.
 - **Pure Relative Symlinks**: Links within the overlay use POSIX relative symlinks computed via `link__make_relative` (no non-standard `ln -r`).
-- **Automatic Registration**: The overlay is committed to `sources.list` (`path=... as=<as>`) and reconciled immediately (linking binaries as `<as>--<cmd>` and profile scripts as `<padded_seq>--<as>--<script>`).
+- **Automatic Registration**: The overlay is committed to `sources.list` (`path=... as=<as>`) and reconciled immediately (linking root binaries as `<cmd>` and profile scripts as `<padded_seq>--<as>--<script>`).
 
 ### Environment Variables
 
@@ -134,17 +146,18 @@ Features:
 
 ## Process Locking
 
-To prevent race conditions during concurrent runs, `shimmer` acquires an atomic
-lock directory at `${state_dir}/shimmer-<CKSUM>.lock.d` (using POSIX `cksum` on the
-target directory) with a `pid` record. The lock is automatically released on exit
-or termination signals (`INT`, `TERM`, `HUP`). Stale locks from dead processes are
-automatically reclaimed.
+Shimmer locks the target, registry, overlay, and manifest resources it uses.
+Different targets still coordinate if they share a registry or manifest.
+Locks are released on exit or handled termination; a lock with a verified
+dead owner can be reclaimed. If Shimmer reports an unknown owner or abandoned
+transition guard, stop all Shimmer writers, including startup auto-updates,
+before removing the specific lock or guard named in the diagnostic.
 
 ## Session Startup Manifest & Integrity Checks
 
 `shimmer` compiles a standalone session manifest at
 `${SHIMMER_MANIFEST_DIR:-${XDG_STATE_HOME:-~/.local/state}/shimmer}/manifest.tsv`
-(with sidecar checksum file `manifest.cksum`) upon `apply` or `cksum`. Instead of
+with an embedded checksum upon `apply` or `cksum`. Instead of
 dynamic directory loops, source the self-hosted loader script in `.bashrc` or `.zshrc`:
 
 ```sh
@@ -159,6 +172,36 @@ eval "$("${HOME}/.local/profile.d/shimmer--load-manifest.sh")"
 
 Verified profile scripts are sourced sequentially sorted by natural version sort
 (`sort -Vf`).
+
+**Upgrading:** Deploy the upgraded loader before the first write by an upgraded
+CLI or loader in `auto-update` mode. The new loader reads existing
+`manifest.tsv`/`manifest.cksum` pairs, but new snapshots no longer update the
+sidecar. To roll back to an older loader, restore or regenerate a valid legacy
+pair before enabling it.
+
+### Use a separate manifest for a custom install
+
+Changing `--target-dir` changes where links are installed, not where the
+manifest is written. To keep a custom install from overwriting the default
+install's manifest, give it a separate `SHIMMER_MANIFEST_DIR`:
+
+```sh
+SHIMMER_MANIFEST_DIR="${HOME}/.local/state/shimmer-dev" \
+  ./bin/shimmer --target-dir="${HOME}/.local-shimmer-dev"
+```
+
+In the startup file for that install, point the loader at the same manifest
+directory. This example assumes the install includes Shimmer's loader:
+
+```sh
+export SHIMMER_MANIFEST_DIR="${HOME}/.local/state/shimmer-dev"
+. "${HOME}/.local-shimmer-dev/profile.d/shimmer--load-manifest.sh"
+```
+
+The source registry is separate: use a different `XDG_CONFIG_HOME` as well if
+you want a separate `sources.list`. The CLI's `--state-dir` option doesn't
+configure the startup loader; set `SHIMMER_MANIFEST_DIR` on both sides when
+using a non-default manifest location.
 
 ### Profile Hooks and Debugging
 
@@ -194,20 +237,25 @@ Governed by `SHIMMER_INTEGRITY_MODE=[halt|skip|warn|auto-update]` (default `warn
 
 ### Size-Thresholded Signatures & Large Binary Bypass
 
-`manifest.tsv` records composite signatures (`mtime:size:[checksum]`):
+`manifest.tsv` records modification time, size, and an optional content checksum
+(`mtime:size:[checksum]`). When compiling the manifest, Shimmer records a
+non-cryptographic `cksum` for files at or below `--max-cksum`
+(`SHIMMER_MAX_CKSUM`, 1 MiB by default). Files above the threshold record only
+modification time and size. Set the threshold to `0` to omit all content
+checksums when compiling.
 
-- Files at or below `--max-cksum` (`SHIMMER_MAX_CKSUM`, default `1048576` / 1MB)
-  are verified with full content checksums.
-- Files exceeding `--max-cksum` (e.g. large compiled binaries in `bin/`) record
-  `mtime:size:` with the checksum omitted, verifying instantly via $O(1)$
-  filesystem metadata without disk read overhead.
+At startup, the loader recomputes every recorded content checksum, even when
+modification time and size are unchanged. Entries without a checksum still use
+metadata only. Missing profiles are never sourced or written back with an empty
+signature.
 
 ### Anti-Laundering Security Gate
 
-To prevent background scripts or compromised dependencies from laundering
-tampered checksums, `auto-update` is strictly gated to interactive TTY sessions
-(`-t 0 && -t 1`) or explicit CI runs (`SHIMMER_CI=1`). In non-interactive
-contexts (cron, editor subshells, IDEs), `auto-update` safely degrades to `warn`.
+`auto-update` requires an interactive shell with terminal input and output,
+or an explicit `SHIMMER_CI=1` opt-in. Otherwise it falls back to `warn`.
+The CI flag permits updates in non-interactive runs; it does not authenticate
+the runner. Updating requires a writable manifest and directory, plus a writable
+sidecar when migrating a legacy pair.
 
 ### Startup Debug Profiling
 

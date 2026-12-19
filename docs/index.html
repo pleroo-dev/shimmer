@@ -6,7 +6,7 @@
     <title>Shimmer — Standalone POSIX Shim and Symlink Manager</title>
     <meta
       name="description"
-      content="Lightweight, POSIX-compliant shim and symlink manager for linking modular package subtrees into standard destination prefixes with cryptographic session manifests."
+      content="Lightweight, POSIX-compliant shim and symlink manager for linking modular packages, with checksum-based startup manifests."
     />
     <style>
       @layer config, resets, components, utilities, overrides;
@@ -515,7 +515,7 @@
         <div class="c-shm-hero__container">
           <h1 class="c-shm-hero__title">Shimmer Documentation</h1>
           <p class="c-shm-hero__lead">
-            A lightweight, POSIX-compliant shim and symlink manager designed to link modular package subtrees into standard destination prefixes with cryptographic session integrity.
+            A lightweight, POSIX-compliant shim and symlink manager that links modular packages and records checksums for shell startup.
           </p>
           <div class="c-shm-hero__actions">
             <a class="c-shm-button c-shm-button--primary" href="#tutorial">Start Tutorial</a>
@@ -574,40 +574,39 @@
             <div class="c-shm-step">
               <div class="c-shm-step__number">2</div>
               <div class="c-shm-step__content">
-                <h3>Create a Sample Package Repository</h3>
-                <p>Create a directory structure with a command and shell initialization script:</p>
-                <pre><code>mkdir -p /tmp/shm-demo/my-pkg/bin /tmp/shm-demo/my-pkg/profile.d
-echo '#!/bin/sh' > /tmp/shm-demo/my-pkg/bin/hello
-echo 'echo "Hello from Shimmer package!"' >> /tmp/shm-demo/my-pkg/bin/hello
-chmod +x /tmp/shm-demo/my-pkg/bin/hello
-
-echo 'export DEMO_ENV="active"' > /tmp/shm-demo/my-pkg/profile.d/env.sh</code></pre>
-              </div>
-            </div>
-
-            <div class="c-shm-step">
-              <div class="c-shm-step__number">3</div>
-              <div class="c-shm-step__content">
-                <h3>Register and Apply the Source Directory</h3>
-                <p>Register the package root into Shimmer and specify a sandbox target directory:</p>
-                <pre><code>./bin/shimmer --target-dir=/tmp/shm-target dir add /tmp/shm-demo</code></pre>
+                <h3>Link and Run a Sample Command</h3>
                 <p>
-                  Notice that Shimmer creates <code>/tmp/shm-target/bin/hello</code> as a relative symlink pointing directly back to your package binary, and creates <code>/tmp/shm-target/profile.d/my-pkg--env.sh</code> with package namespacing.
+                  Run this whole block from the checkout. It creates a temporary source and target,
+                  keeps the registry, state, and manifest separate from your normal install, and
+                  cleans up the temporary directory when it exits.
                 </p>
-              </div>
-            </div>
+                <pre><code>(
+  set -e
+  demo="$(mktemp -d)"
+  trap 'rm -rf "$demo"' EXIT
+  demo="$(cd "$demo" &amp;&amp; pwd -P)"
+  export XDG_CONFIG_HOME="$demo/config"
+  export XDG_STATE_HOME="$demo/state"
+  export SHIMMER_MANIFEST_DIR="$demo/manifest"
 
-            <div class="c-shm-step">
-              <div class="c-shm-step__number">4</div>
-              <div class="c-shm-step__content">
-                <h3>Verify Execution and Clean Up</h3>
-                <p>Run the newly linked binary directly from the target prefix:</p>
-                <pre><code>/tmp/shm-target/bin/hello
-# Output: Hello from Shimmer package!
+  pkg="$demo/source/my-pkg"
+  mkdir -p "$pkg/bin" "$pkg/profile.d"
+  printf '%s\n' '#!/bin/sh' 'echo "Hello from Shimmer package!"' &gt; "$pkg/bin/hello"
+  chmod +x "$pkg/bin/hello"
+  printf '%s\n' 'export DEMO_ENV="active"' &gt; "$pkg/profile.d/env.sh"
 
-# Clean up sample source
-./bin/shimmer --target-dir=/tmp/shm-target dir rm /tmp/shm-demo
-rm -rf /tmp/shm-demo /tmp/shm-target</code></pre>
+  ./bin/shimmer dir add --target-dir="$demo/target" "$demo/source" sequence=50 prefix=demo
+  "$demo/target/bin/demo--my-pkg--hello"
+  # Output: Hello from Shimmer package!
+  ls -l "$demo/target/profile.d/50--demo--my-pkg--env.sh"
+
+  ./bin/shimmer dir rm --target-dir="$demo/target" "$demo/source"
+)</code></pre>
+                <p>
+                  Both links point back to the source using relative paths. The explicit
+                  <code>prefix=demo</code> namespaces the command, and the profile link starts
+                  with <code>50</code> to reflect its startup order.
+                </p>
               </div>
             </div>
           </div>
@@ -630,7 +629,7 @@ rm -rf /tmp/shm-demo /tmp/shm-target</code></pre>
   --bin=/Applications/iTerm.app/Contents/Resources/utilities \
   --target-dir="${HOME}/.local"</code></pre>
             <p>
-              Shimmer creates relative symlinks in <code>${XDG_CONFIG_HOME}/shimmer/refactor/iterm-utils/bin/</code>, writes an entry into <code>sources.list</code>, and reconciles links into <code>~/.local/bin/</code> immediately.
+              Shimmer creates relative symlinks in <code>${XDG_CONFIG_HOME}/shimmer/refactor/iterm-utils/bin/</code>, writes an entry into <code>sources.list</code>, and reconciles links into <code>~/.local/bin/</code>. An empty input directory clears that overlay category; omitting the option leaves it unchanged.
             </p>
           </article>
 
@@ -717,7 +716,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
                 <tr>
                   <td><code>--max-cksum=&lt;bytes&gt;</code></td>
                   <td><code>1048576</code> (1 MiB)</td>
-                  <td>Maximum file size threshold for deep cryptographic verification.</td>
+                  <td>Maximum file size for recording a content checksum. Use <code>0</code> to omit content checksums when compiling.</td>
                 </tr>
                 <tr>
                   <td><code>-a, --as=&lt;name&gt;</code></td>
@@ -760,7 +759,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
                 <tr>
                   <td><code>SHIMMER_MAX_CKSUM</code></td>
                   <td><code>1048576</code></td>
-                  <td>Threshold above which files record $O(1)$ composite signatures (bypassing checksum read).</td>
+                  <td>Files above this threshold record only modification time and size when compiling the manifest.</td>
                 </tr>
                 <tr>
                   <td><code>SHIMMER_PROFILE_PRE_COMMAND</code></td>
@@ -790,30 +789,30 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
               In multi-package development environments, distinct tools often share common binary names (for example, <code>generate</code> or <code>build</code>). Rather than failing abruptly or allowing whichever package ran last to silently overwrite the other, Shimmer uses deterministic fallback rules:
             </p>
             <ul>
-              <li><strong>Unique Binaries</strong>: Installed as unadorned bare links (e.g., <code>bin/tool</code>).</li>
+              <li><strong>Unique Binaries</strong>: Installed with bare names (e.g., <code>bin/tool</code>) unless the package source has an explicit prefix.</li>
               <li><strong>Colliding Binaries</strong>: When duplicate command names appear across packages, Shimmer converts <em>all</em> instances to package-prefixed links (<code>pkg1--tool</code> and <code>pkg2--tool</code>) and emits a warning to <code>stderr</code>.</li>
-              <li><strong>External Files</strong>: Pre-existing files or foreign symlinks in the destination are never modified or deleted; incoming package commands gracefully fall back to namespaced prefixes.</li>
-              <li><strong>Profile Scripts</strong>: Always prefixed (<code>pkg--script.sh</code>) to prevent collision in shell startup.</li>
+              <li><strong>External Files</strong>: Shimmer preserves external files and symlinks, uses a namespaced fallback if available, and stops before changing links if final names still conflict.</li>
+              <li><strong>Profile Scripts</strong>: Link names include the source sequence and prefix (e.g., <code>50--demo--pkg--script.sh</code>). Root-level scripts omit the package name, and the loader keeps its fixed name, <code>shimmer--load-manifest.sh</code>.</li>
             </ul>
           </article>
 
           <article class="c-shm-card">
-            <h3 class="c-shm-card__title">O(1) Large Binary Bypass and Session Sourcing</h3>
+            <h3 class="c-shm-card__title">Startup Manifest Checks</h3>
             <p>
-              Traditional shell environments parse glob expressions and stat hundreds of filesystem entries on every subshell launch. Shimmer pre-compiles a static manifest file (<code>manifest.tsv</code>).
+              Shimmer records modification time and size in <code>manifest.tsv</code>, plus a non-cryptographic <code>cksum</code> for files at or below the configured threshold (1 MiB by default). Files above the threshold record only modification time and size.
             </p>
             <p>
-              To keep session initialization imperceptible even when managing multi-gigabyte binaries, Shimmer uses size-thresholded signatures (<code>mtime:size:[checksum]</code>). Files under 1 MiB receive full checksum validation, while large binaries are validated via metadata checks in $O(1)$ time, eliminating disk thrashing.
+              At startup, the loader recomputes every recorded content checksum, even if modification time and size are unchanged. Profiles that are missing are never sourced.
+            </p>
+            <p>
+              New versions publish <code>manifest.tsv</code> with an embedded checksum. Upgrade the loader before publishing the first new snapshot. The new loader still reads legacy <code>manifest.tsv</code> and <code>manifest.cksum</code> pairs. Restore or regenerate a legacy pair before switching back to an older loader.
             </p>
           </article>
 
           <article class="c-shm-card">
-            <h3 class="c-shm-card__title">Anti-Laundering Security Gate</h3>
+            <h3 class="c-shm-card__title">When Auto-Update Is Allowed</h3>
             <p>
-              If a compromised dependency or unauthorized background script runs in the background, it could attempt to manipulate scripts and trigger an automated checksum update to conceal tampering.
-            </p>
-            <p>
-              Shimmer strictly gates the <code>auto-update</code> integrity mode to interactive terminal sessions (<code>-t 0 &amp;&amp; -t 1</code>) or authenticated continuous integration runners (<code>SHIMMER_CI=1</code>). In non-interactive contexts such as cron jobs, IDE language servers, or background daemon processes, <code>auto-update</code> automatically degrades to <code>warn</code>, preventing silent checksum laundering.
+              <code>auto-update</code> requires an interactive shell with terminal input and output, or an explicit <code>SHIMMER_CI=1</code> opt-in. Otherwise it falls back to <code>warn</code>. The CI flag permits non-interactive updates; it does not authenticate the runner. The selected manifest and directory must still be writable, as must the sidecar when migrating a legacy pair.
             </p>
           </article>
         </section>

@@ -18,7 +18,29 @@ teardown() {
 
   run "${SANDBOX}/profile.d/load-manifest.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" =~ ". ${SANDBOX}/foo/profile.d/some.lib" || "$output" =~ ". \"${SANDBOX}/foo/profile.d/some.lib\"" ]]
+  [[ "$output" == *". '${SANDBOX}/foo/profile.d/some.lib'"* ]]
+}
+
+@test "eval stream preserves literal profile names and hook context" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  name="both'\" quotes.sh"
+  printf 'printf "loaded\\n"\nreturn 7\n' > "${SANDBOX}/foo/profile.d/${name}"
+  ./bin/shimmer apply
+
+  export SHIMMER_PROFILE_PRE_COMMAND='printf "pre:%s:%s:%s\n" "$SHIMMER_HOOK_SCRIPT" "$SHIMMER_HOOK_TARGET" "$SHIMMER_PRE_PATH"'
+  export SHIMMER_PROFILE_POST_COMMAND='printf "post:%s:%s:%s\n" "$SHIMMER_HOOK_SCRIPT" "$SHIMMER_HOOK_TARGET" "$SHIMMER_HOOK_STATUS"'
+  shell="${SHIMMER_TEST_SHELL:-sh}"
+  run "$shell" -c '. "$1"' sh "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  direct="$output"
+  [[ "$direct" == *"loaded"* ]]
+  [[ "$direct" == *"${SANDBOX}/foo/profile.d/${name}:7"* ]]
+
+  "$shell" "${SANDBOX}/profile.d/load-manifest.sh" > "${TEST_DIR}/stream"
+  run "$shell" "${TEST_DIR}/stream"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$direct" ]
 }
 
 @test "eval stream mode aborts with error on halt integrity mode mismatch" {

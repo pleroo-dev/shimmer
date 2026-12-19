@@ -26,565 +26,452 @@ log__warn() {
 }
 
 # @name lock
-# @brief Atomic process locking module for shimmer.
-# @description Provides target-directory-based atomic process locking to prevent
-# concurrent link modifications.
+# @brief Cooperative writer locks keyed by canonical resource paths.
 
-LOCK__FILE=""
+LOCK__HELD=""
 
-# @description Computes lock directory path based on state directory and target path.
-# @arg $1 string State directory
-# @arg $2 string Target directory
-# @return 0 on success, emits lock path to stdout
+_lock__guard() (
+  if test -e "$1" || test -L "$1"; then return 1; fi
+  umask 077
+  set -C
+  printf '%s\n' "$$" >"$1"
+) 2>/dev/null
+
+# @description Returns the lock directory for an absolute canonical resource.
+# @arg $1 string Resource path
 lock__path() {
-  _state_dir="${1:-}"
-  _target_dir="${2:-}"
-
-  _cksum="$(printf '%s' "${_target_dir}" | cksum 2>/dev/null)"
-  _cksum="${_cksum%% *}"
-
-  printf '%s/shimmer-%s.lock.d\n' "${_state_dir}" "${_cksum}"
-  return 0
+  printf '%s/.%s.shimmer-lock.d\n' "${1%/*}" "${1##*/}"
 }
 
-# @description Acquires atomic process lock for the specified target using mkdir.
-# @arg $1 string State directory
-# @arg $2 string Target directory
-# @return 0 on success, 1 on active lock conflict
+# @description Serializes creation and reclamation of one resource lock.
+_lock__take() {
+  if test -e "$1" || test -L "$1"; then
+    _lock_pid=""
+    if test ! -L "$1" && test -f "$1/pid" && test ! -L "$1/pid"; then
+      IFS= read -r _lock_pid <"$1/pid" || _lock_pid=""
+    fi
+    case "${_lock_pid}" in
+      "" | 0* | *[!0-9]*)
+        log__err "Unknown lock owner at $1. Stop all writers before removing it."
+        return 1
+        ;;
+    esac
+    # A failed kill -0 alone cannot distinguish a dead owner from permission denial.
+    if kill -0 "${_lock_pid}" 2>/dev/null; then
+      log__err "Active process (${_lock_pid}) holds lock at $1."
+      return 1
+    fi
+    if ! _lock_processes="$(ps -A -o pid=)" ||
+      printf '%s\n' "${_lock_processes}" | grep -Eq "^[[:space:]]*${_lock_pid}[[:space:]]*$"; then
+      log__err "Cannot verify that lock owner ${_lock_pid} is dead at $1."
+      return 1
+    fi
+    log__warn "Reclaiming stale lock at $1 (PID ${_lock_pid})."
+    rm -f "$1/pid" && rmdir "$1" || return 1
+  fi
+
+  mkdir "$1" && printf '%s\n' "$$" >"$1/pid" || return 1
+  LOCK__HELD="$1
+${LOCK__HELD}"
+}
+
+# @description Acquires a canonical resource lock without blocking on another writer.
+# @arg $1 string Canonical resource path
 lock__acquire() {
-  _state_dir="${1:-}"
-  _target_dir="${2:-}"
-
-  if test -z "${_state_dir}" || test -z "${_target_dir}"; then
-    log__err "lock__acquire: state_dir and target_dir are required"
+  case "$1" in
+    *'
+'*)
+      log__err "Resource paths must not contain newlines: $1"
+      return 1
+      ;;
+  esac
+  _lock_dir="$(lock__path "$1")"
+  case "
+${LOCK__HELD}" in
+    *"
+${_lock_dir}
+"*) return 0 ;;
+  esac
+  mkdir -p "${_lock_dir%/*}" || return 1
+  _lock_status=0
+  # The guard is acquired here so we never remove one created by a contender.
+  if ! _lock__guard "${_lock_dir}.guard"; then
+    log__err "Lock transition in progress: ${_lock_dir}.guard. If abandoned, stop all writers before removing it."
     return 1
   fi
-
-  mkdir -p "${_state_dir}" 2>/dev/null || true
-  _lock_dir="$(lock__path "${_state_dir}" "${_target_dir}")"
-  LOCK__FILE="${_lock_dir}"
-
-  # Attempt atomic directory creation
-  if mkdir "${_lock_dir}" 2>/dev/null; then
-    printf '%s\n' "$$" >"${_lock_dir}/pid" 2>/dev/null || true
-    return 0
-  fi
-
-  # Lock directory or legacy lock file exists; inspect PID
-  _pid_file="${_lock_dir}/pid"
-  _existing_pid=""
-  if test -f "${_pid_file}"; then
-    _existing_pid="$(head -n 1 "${_pid_file}" 2>/dev/null || true)"
-  elif test -f "${_lock_dir}"; then
-    _existing_pid="$(head -n 1 "${_lock_dir}" 2>/dev/null || true)"
-  fi
-
-  if test -n "${_existing_pid}" && kill -0 "${_existing_pid}" 2>/dev/null; then
-    log__err "Active process (${_existing_pid}) holds lock for ${_target_dir}."
-    return 1
-  fi
-
-  log__warn "Reclaiming stale lock for ${_target_dir} (PID ${_existing_pid:-unknown})."
-  rm -rf "${_lock_dir}" 2>/dev/null || true
-
-  if mkdir "${_lock_dir}" 2>/dev/null; then
-    printf '%s\n' "$$" >"${_lock_dir}/pid" 2>/dev/null || true
-    return 0
-  fi
-
-  log__err "Conflict acquiring lock for ${_target_dir}."
-  return 1
+  _lock__take "${_lock_dir}" || _lock_status=1
+  rm -f "${_lock_dir}.guard" || return 1
+  return "${_lock_status}"
 }
 
-# @description Releases the acquired process lock if held by current process.
-# @return 0 on success
+# @description Releases acquired locks in reverse order.
 lock__release() {
-  if test -n "${LOCK__FILE}"; then
-    _pid_file="${LOCK__FILE}/pid"
-    _pid=""
-    if test -f "${_pid_file}"; then
-      _pid="$(head -n 1 "${_pid_file}" 2>/dev/null || true)"
-    elif test -f "${LOCK__FILE}"; then
-      _pid="$(head -n 1 "${LOCK__FILE}" 2>/dev/null || true)"
+  while IFS= read -r _lock_dir; do
+    test -n "${_lock_dir}" || continue
+    _lock_attempt=0
+    until _lock__guard "${_lock_dir}.guard"; do
+      _lock_attempt=$((_lock_attempt + 1))
+      if test "${_lock_attempt}" -ge 3; then
+        log__warn "Could not release ${_lock_dir}: transition guard still exists."
+        break
+      fi
+      sleep 1
+    done
+    test "${_lock_attempt}" -lt 3 || continue
+    if IFS= read -r _lock_pid <"${_lock_dir}/pid" && test "${_lock_pid}" = "$$"; then
+      if ! { rm -f "${_lock_dir}/pid" && rmdir "${_lock_dir}"; }; then
+        log__warn "Could not release ${_lock_dir}."
+      fi
     fi
-    if test "${_pid}" = "$$"; then
-      rm -rf "${LOCK__FILE}" 2>/dev/null || true
-    fi
-  fi
-  LOCK__FILE=""
-  return 0
+    rm -f "${_lock_dir}.guard" || log__warn "Could not remove ${_lock_dir}.guard."
+  done <<EOF
+${LOCK__HELD}
+EOF
+  LOCK__HELD=""
 }
 
 # @name source
-# @brief Persistent source directory management module for shimmer.
-# @description Manages configured source roots in sources.list, parsing [sources]
-# section, sequence ordering, prefix overrides, tilde expansion,
-# and providing directory add, remove, and list functionality.
+# @brief Reads and atomically updates the package source registry.
 
 SOURCE__CONFIG_FILE=""
 SOURCE__ACTIVE_SOURCES=""
 
-# @description Computes default <parent>-<source_basename> prefix from a canonical path.
+# @description Computes default <parent>-<source_basename> prefix.
 # @arg $1 string Canonical directory path
-# @return 0 on success, emits default prefix to stdout
 source__default_prefix() {
   _dp_path="${1%/}"
   _dp_base="${_dp_path##*/}"
   _dp_parent="${_dp_path%/*}"
-  if test "${_dp_parent}" = "${_dp_path}"; then
-    _dp_parent=""
-  fi
   _dp_parent_base="${_dp_parent##*/}"
-  if test -n "${_dp_parent_base}"; then
+  if test "${_dp_parent}" != "${_dp_path}" && test -n "${_dp_parent_base}"; then
     printf '%s-%s\n' "${_dp_parent_base}" "${_dp_base}"
   else
     printf '%s\n' "${_dp_base:--}"
   fi
-  return 0
 }
 
-# @description Resolves the active sources.list file path.
-# @arg $1 string Optional state directory override
-# @return 0 on success, emits resolved path to stdout
+# @description Resolves the active registry, preferring XDG config over legacy state.
 source__file_path() {
-  _state_dir="${1:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}}"
-  _config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer"
-  _config_file="${_config_dir}/sources.list"
-  _state_file="${_state_dir}/shimmer/sources.list"
-
-  if test -f "${_config_file}"; then
-    printf '%s\n' "${_config_file}"
-  elif test -f "${_state_file}"; then
-    printf '%s\n' "${_state_file}"
-  else
-    printf '%s\n' "${_config_file}"
+  _sf_state="${1:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}}"
+  _sf_config="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer/sources.list"
+  _sf_legacy="${_sf_state}/shimmer/sources.list"
+  if test ! -f "${_sf_config}" && test -f "${_sf_legacy}"; then
+    _sf_config="${_sf_legacy}"
   fi
-  return 0
+  if test -L "${_sf_config}"; then
+    realpath "${_sf_config}"
+  else
+    printf '%s\n' "${_sf_config}"
+  fi
 }
 
-# @description Reads and parses the active sources.list configuration.
-# @arg $1 string Optional custom sources file path
-# @return 0 on success
-source__read() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
-  fi
-  SOURCE__CONFIG_FILE="${_file}"
-  SOURCE__ACTIVE_SOURCES=""
+_source__is_declarative() {
+  grep -Eq '^[[:space:]]*\[' "$1"
+}
 
-  test -f "${_file}" || return 0
-
-  # Check if legacy non-section format or declarative [sources] format
-  if ! grep -Eq '^[[:space:]]*\[' "${_file}" 2>/dev/null; then
-    # Legacy flat file
-    while IFS= read -r _line || test -n "${_line}"; do
-      _line="${_line%"${_line##*[![:space:]]}"}"
-      _line="${_line#"${_line%%[![:space:]]*}"}"
-      case "${_line}" in
-        "" | "#"*) continue ;;
-      esac
-      _p="${_line}"
-      case "${_p}" in
-        "~") _p="${HOME}" ;;
-        '~'/*) _p="${HOME}/${_p#'~'/}" ;;
-      esac
-      if test -d "${_p}"; then
-        _canon="$(realpath "${_p}" 2>/dev/null || printf '%s' "${_p}")"
-        _pfx="$(source__default_prefix "${_canon}")"
-        SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_canon}	50	${_pfx}	0
-"
-      else
-        printf 'Warning: Configured source directory does not exist: %s\n' "${_p}" >&2
-      fi
-    done <"${_file}"
-    return 0
-  fi
-
-  _parsed="$(HOME="${HOME}" awk '
-    BEGIN {
-      section = "sources"
-      home = ENVIRON["HOME"]
+# Emits physical line number, path, sequence, and prefix. Keeping line numbers
+# lets mutations preserve unmodified line content and sections.
+_source__records() {
+  test -f "$1" || return 0
+  _sr_flat=1
+  if _source__is_declarative "$1"; then _sr_flat=0; fi
+  awk -v flat="${_sr_flat}" '
+    function trim(s) {
+      sub(/^[ \t\r]+/, "", s)
+      sub(/[ \t\r]+$/, "", s)
+      return s
     }
+    function attribute(word,    key, v, eq) {
+      eq = index(word, "=")
+      if (eq == 0) {
+        if (path == "") path = word
+        return
+      }
+      key = tolower(substr(word, 1, eq-1))
+      v = substr(word, eq+1)
+      if (key == "path" || key == "p") path = v
+      if (key == "sequence" || key == "s" || key == "priority") seq = v
+      if (key == "prefix" || key == "pfx" || key == "as" || key == "a") prefix = v
+    }
+    BEGIN { section = "sources"; home = ENVIRON["HOME"] }
     {
-      sub(/#.*/, "")
-      sub(/^[ \t\r\n]+/, "")
-      sub(/[ \t\r\n]+$/, "")
-      if (length($0) == 0) next
-
-      if ($0 ~ /^\[[a-zA-Z0-9_-]+\]$/) {
-        sec = tolower($0)
-        gsub(/(\[|\])/, "", sec)
-        section = sec
+      line = trim($0)
+      if (line == "" || line ~ /^#/) next
+      if (!flat && line ~ /^\[[a-zA-Z0-9_-]+\]([ \t]*#.*)?$/) {
+        section = tolower(substr(line, 2, index(line, "]") - 2))
         next
       }
-
-      if (section == "sources") {
-        line = $0
-        gsub(/,/, " ", line)
-        p = ""
-        s = "50"
-        pfx = ""
-        has_custom_pfx = 0
-
-        # Tokenize preserving double-quoted strings
-        n = 0
-        len = length(line)
-        in_q = 0
-        cur_tok = ""
-        for (idx = 1; idx <= len; idx++) {
-          c = substr(line, idx, 1)
-          if (c == "\"") {
-            in_q = !in_q
-          } else if ((c == " " || c == "\t") && !in_q) {
-            if (cur_tok != "") {
-              tokens[++n] = cur_tok
-              cur_tok = ""
-            }
-          } else {
-            cur_tok = cur_tok c
-          }
+      if (section != "sources") next
+      path = ""; seq = "50"; prefix = "-"
+      if (flat) {
+        path = line
+      } else {
+        token = ""; quoted = 0
+        for (i = 1; i <= length(line); i++) {
+          c = substr(line, i, 1)
+          if (c == "\"") quoted = !quoted
+          else if (!quoted && c == "#") break
+          else if (!quoted && c ~ /[ \t,]/) {
+            if (token != "") attribute(token)
+            token = ""
+          } else token = token c
         }
-        if (cur_tok != "") {
-          tokens[++n] = cur_tok
-        }
-
-        for (i = 1; i <= n; i++) {
-          tok = tokens[i]
-          if (tok == "") continue
-          eq = index(tok, "=")
-          if (eq > 0) {
-            orig_k = tolower(substr(tok, 1, eq - 1))
-            v = substr(tok, eq + 1)
-          } else {
-            orig_k = ""
-            v = tok
-          }
-          if (orig_k == "path" || orig_k == "p" || (orig_k == "" && p == "")) {
-            p = v
-          } else if (orig_k == "sequence" || orig_k == "s" || orig_k == "priority") {
-            s = v
-          } else if (orig_k == "prefix" || orig_k == "pfx" || orig_k == "as" || orig_k == "a") {
-            pfx = v
-            has_custom_pfx = 1
-          }
-        }
-        if (p == "~") {
-          p = home
-        } else if (substr(p, 1, 2) == "~/") {
-          p = home substr(p, 2)
-        }
-        if (p != "") {
-          print "SRC\t" p "\t" s "\t" (pfx == "" ? "-" : pfx) "\t" has_custom_pfx
-        }
+        if (quoted) exit 2
+        if (token != "") attribute(token)
       }
+      if (path == "") next
+      if (path ~ /[\t\r]/ || prefix ~ /[\t\r]/) exit 2
+      if (path == "~") path = home
+      else if (substr(path, 1, 2) == "~/") path = home substr(path, 2)
+      if (seq !~ /^[0-9]+$/) seq = "50"
+      if (prefix == "") prefix = "-"
+      printf "%d\t%s\t%s\t%s\n", NR, path, seq, prefix
     }
-  ' "${_file}")"
-
-  while IFS='	' read -r _type _col1 _col2 _col3 _col4; do
-    case "${_type}" in
-      SRC)
-        _s_path="${_col1}"
-        _s_seq="${_col2}"
-        _s_pfx="${_col3}"
-        test "${_s_pfx}" = "-" && _s_pfx=""
-        _s_custom="${_col4}"
-        case "${_s_seq}" in
-          "" | *[!0-9]*) _s_seq=50 ;;
-        esac
-        if test -d "${_s_path}"; then
-          _s_canon="$(realpath "${_s_path}" 2>/dev/null || printf '%s' "${_s_path}")"
-          if test "${_s_custom}" = "1" && test -n "${_s_pfx}"; then
-            _pfx_token="${_s_pfx}"
-          else
-            _pfx_token="$(source__default_prefix "${_s_canon}")"
-            _s_custom=0
-          fi
-          SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_s_canon}	${_s_seq}	${_pfx_token}	${_s_custom}
-"
-        else
-          printf 'Warning: Configured source directory does not exist: %s\n' "${_s_path}" >&2
-        fi
-        ;;
-    esac
-  done <<EOF
-${_parsed}
-EOF
-  return 0
+  ' "$1" || {
+    log__err "Invalid source registry entry in $1"
+    return 1
+  }
 }
 
-# @description Adds one or more source directory entries to sources.list.
-# @arg $1 string Target sources file path (or empty for default)
-# @arg $@ Operands (paths, sequence=..., prefix=...)
-# @return 0 on success, 1 on invalid path
-source__add() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
+# @description Loads existing configured roots and their attributes.
+# @arg $1 string Optional registry override
+source__read() {
+  SOURCE__CONFIG_FILE="${1:-${SOURCE__READ_OVERRIDE:-}}"
+  if test -z "${SOURCE__CONFIG_FILE}"; then
+    SOURCE__CONFIG_FILE="$(source__file_path)" || return 1
   fi
-  shift || true
+  SOURCE__ACTIVE_SOURCES=""
+  _sr_entries="$(_source__records "${SOURCE__CONFIG_FILE}")" || return 1
+  while IFS='	' read -r _sr_line _sr_path _sr_seq _sr_prefix; do
+    test -n "${_sr_line}" || continue
+    if test "${_sr_path}" = "${LINK__OVERLAY_DIR:-}" && test -d "${LINK__OVERLAY_STAGE:-}"; then
+      _sr_canon="${_sr_path}"
+    elif test -d "${_sr_path}"; then
+      _sr_canon="$(realpath "${_sr_path}")" || return 1
+    else
+      log__warn "Warning: Configured source directory does not exist: ${_sr_path}"
+      continue
+    fi
+    _sr_custom=1
+    if test "${_sr_prefix}" = "-"; then
+      _sr_prefix="$(source__default_prefix "${_sr_canon}")" || return 1
+      _sr_custom=0
+    fi
+    SOURCE__ACTIVE_SOURCES="${SOURCE__ACTIVE_SOURCES}${_sr_canon}	${_sr_seq}	${_sr_prefix}	${_sr_custom}
+"
+  done <<EOF
+${_sr_entries}
+EOF
+}
 
-  if test $# -eq 0; then
+_source__format_value() {
+  case "$1" in
+    *'"'* | *"$(printf '\r')"* | *'	'* | *'
+'*)
+      log__err "Registry values cannot contain double quotes, tabs, or newlines: $1"
+      return 1
+      ;;
+    *[[:space:],#]*) printf '"%s"' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+_source__canonical() {
+  case "$1" in
+    "~") set -- "${HOME}" ;;
+    '~'/*) set -- "${HOME}/${1#'~'/}" ;;
+  esac
+  if test -d "$1"; then
+    realpath "$1"
+  elif command -v link__canonical_dir >/dev/null 2>&1; then
+    link__canonical_dir "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Runs in the batch writer; the caller publishes only after all entries pass.
+_source__queue_entry() {
+  _sa_path="$(_source__canonical "${_sa_path}")" || return 1
+  if ! { test -d "${_sa_path}" ||
+    { test "${_sa_path}" = "${LINK__OVERLAY_DIR:-}" && test -d "${LINK__OVERLAY_STAGE:-}"; }; }; then
+    log__err "Source directory does not exist: ${_sa_path}"
+    return 1
+  fi
+  if test -n "${_sa_seq}"; then
+    case "${_sa_seq}" in
+      *[!0-9]*)
+        log__err "Invalid source sequence: ${_sa_seq}"; return 1
+        ;;
+    esac
+  fi
+  _sa_value="$(_source__format_value "${_sa_path}")" || return 1
+  _sa_entry="path=${_sa_value}${_sa_seq:+ sequence=${_sa_seq}}"
+  if test -n "${_sa_prefix}"; then
+    _sa_value="$(_source__format_value "${_sa_prefix}")" || return 1
+    _sa_entry="${_sa_entry} ${_sa_prefix_key}=${_sa_value}"
+  fi
+  case "${_sa_known}" in
+    *"
+${_sa_path}
+"*) return 0 ;;
+  esac
+  _sa_known="${_sa_known}${_sa_path}
+"
+  _sa_additions="${_sa_additions}${_sa_entry}
+"
+}
+
+# @description Validates and adds a batch in one registry replacement.
+# @arg $1 string Registry path or empty for default
+# @arg $@ string Directory paths and attributes
+source__add() (
+  _sa_file="${1:-}"
+  shift
+  if test -z "${_sa_file}"; then _sa_file="$(source__file_path)" || return 1; fi
+  if test "$#" -eq 0; then
     log__err "shimmer dir add requires at least one directory argument"
     return 1
   fi
+  _sa_known='
+'
+  _sa_existing="$(_source__records "${_sa_file}")" || return 1
+  while IFS='	' read -r _sa_nr _sa_old _sa_attrs; do
+    test -n "${_sa_nr}" || continue
+    _sa_old="$(_source__canonical "${_sa_old}")" || return 1
+    _sa_known="${_sa_known}${_sa_old}
+"
+  done <<EOF
+${_sa_existing}
+EOF
 
-  _parent_dir="${_file%/*}"
-  test -d "${_parent_dir}" || mkdir -p "${_parent_dir}"
-  test -f "${_file}" || touch "${_file}"
-
-  _curr_path=""
-  _curr_seq=""
-  _curr_pfx=""
-  _curr_pfx_key="prefix"
-
-  _commit_entry() {
-    test -n "${_curr_path}" || return 0
-    _e_path="${_curr_path}"
-    case "${_e_path}" in
-      "~") _e_path="${HOME}" ;;
-      '~'/*) _e_path="${HOME}/${_e_path#'~'/}" ;;
-    esac
-
-    _canon="$(realpath "${_e_path}" 2>/dev/null || true)"
-    if test -z "${_canon}" || test ! -d "${_canon}"; then
-      log__err "Source directory does not exist: ${_curr_path}"
-      return 1
-    fi
-
-    _formatted="path=${_canon}"
-    case "${_canon}" in
-      *[[:space:]]*) _formatted="path=\"${_canon}\"" ;;
-    esac
-    if test -n "${_curr_seq}"; then
-      _formatted="${_formatted} sequence=${_curr_seq}"
-    fi
-    if test -n "${_curr_pfx}"; then
-      _pfx_key="prefix"
-      test "${_curr_pfx_key}" = "as" && _pfx_key="as"
-      case "${_curr_pfx}" in
-        *[[:space:]]*) _formatted="${_formatted} ${_pfx_key}=\"${_curr_pfx}\"" ;;
-        *) _formatted="${_formatted} ${_pfx_key}=${_curr_pfx}" ;;
-      esac
-    fi
-
-    # Deduplicate: check if path is already configured in file
-    if grep -Fq "${_canon}" "${_file}" 2>/dev/null; then
-      return 0
-    fi
-
-    if grep -Eq '^[[:space:]]*\[sources\]' "${_file}" 2>/dev/null; then
-      _tmp="${_file}.tmp.$$"
-      awk -v entry="${_formatted}" '
-        BEGIN { inserted = 0 }
-        /^[ \t]*\[sources\]/ {
-          print $0
-          print entry
-          inserted = 1
-          next
-        }
-        { print }
-        END {
-          if (inserted == 0) {
-            print "[sources]"
-            print entry
-          }
-        }
-      ' "${_file}" >"${_tmp}"
-      mv -f "${_tmp}" "${_file}"
-    elif grep -Eq '^[[:space:]]*\[' "${_file}" 2>/dev/null; then
-      _tmp="${_file}.tmp.$$"
-      printf '[sources]\n%s\n' "${_formatted}" | cat - "${_file}" >"${_tmp}"
-      mv -f "${_tmp}" "${_file}"
-    else
-      if test -s "${_file}"; then
-        _tmp="${_file}.tmp.$$"
-        {
-          printf '[sources]\n'
-          while IFS= read -r _old_line || test -n "${_old_line}"; do
-            _trimmed="${_old_line#"${_old_line%%[![:space:]]*}"}"
-            _trimmed="${_trimmed%"${_trimmed##*[![:space:]]}"}"
-            case "${_trimmed}" in
-              "" | "#"*)
-                printf '%s\n' "${_old_line}"
-                ;;
-              path=* | p=*)
-                printf '%s\n' "${_old_line}"
-                ;;
-              *)
-                case "${_trimmed}" in
-                  *[[:space:]]*) printf 'path="%s"\n' "${_trimmed}" ;;
-                  *) printf 'path=%s\n' "${_trimmed}" ;;
-                esac
-                ;;
-            esac
-          done <"${_file}"
-          printf '%s\n' "${_formatted}"
-        } >"${_tmp}"
-        mv -f "${_tmp}" "${_file}"
-      else
-        printf '[sources]\n%s\n' "${_formatted}" >>"${_file}"
-      fi
-    fi
-    return 0
-  }
-
-  while test $# -gt 0; do
-    _op="$1"
-    shift
-    _k=""
-    _v=""
-    case "${_op}" in
-      *=*)
-        _k="${_op%%=*}"
-        _v="${_op#*=}"
-        ;;
+  _sa_additions="" _sa_path="" _sa_seq="" _sa_prefix="" _sa_prefix_key=prefix
+  for _sa_operand; do
+    case "${_sa_operand}" in
+      sequence=* | s=* | priority=*) _sa_seq="${_sa_operand#*=}" ;;
+      prefix=* | P=*) _sa_prefix="${_sa_operand#*=}" _sa_prefix_key=prefix ;;
+      as=* | a=*) _sa_prefix="${_sa_operand#*=}" _sa_prefix_key=as ;;
       *)
-        _v="${_op}"
-        ;;
-    esac
-
-    case "${_k}" in
-      path | p)
-        if test -n "${_curr_path}"; then
-          _commit_entry || return 1
-          _curr_path=""
-          _curr_seq=""
-          _curr_pfx=""
+        if test -n "${_sa_path}"; then
+          _source__queue_entry || return 1
+          _sa_seq="" _sa_prefix="" _sa_prefix_key=prefix
         fi
-        _curr_path="${_v}"
-        ;;
-      sequence | s | priority)
-        _curr_seq="${_v}"
-        ;;
-      prefix | P)
-        _curr_pfx="${_v}"
-        _curr_pfx_key="prefix"
-        ;;
-      as | a)
-        _curr_pfx="${_v}"
-        _curr_pfx_key="as"
-        ;;
-      "")
-        if test -n "${_curr_path}"; then
-          _commit_entry || return 1
-          _curr_path=""
-          _curr_seq=""
-          _curr_pfx=""
+        case "${_sa_operand}" in
+          path=* | p=*) _sa_path="${_sa_operand#*=}" ;;
+          *=*)
+            log__err "Unknown attribute: ${_sa_operand}"; return 1
+            ;;
+          *) _sa_path="${_sa_operand}" ;;
+        esac
+        if test -z "${_sa_path}"; then
+          log__err "Empty source directory path"
+          return 1
         fi
-        _curr_path="${_v}"
-        ;;
-      *)
-        log__err "Unknown attribute: ${_op}"
-        return 1
         ;;
     esac
   done
-
-  _commit_entry || return 1
-  return 0
-}
-
-# @description Removes source directory entries from sources.list.
-# @arg $1 string Target sources file path (or empty for default)
-# @arg $@ Directories to remove
-# @return 0 on success
-source__remove() {
-  _file="${1:-}"
-  if test -z "${_file}"; then
-    _file="$(source__file_path)"
+  if test -z "${_sa_path}"; then
+    log__err "shimmer dir add requires a source directory"
+    return 1
   fi
-  shift || true
+  _source__queue_entry || return 1
+  test -n "${_sa_additions}" || return 0
 
-  test -f "${_file}" || return 0
-
-  while test $# -gt 0; do
-    _operand="$1"
-    shift
-    case "${_operand}" in
-      "~") _operand="${HOME}" ;;
-      '~'/*) _operand="${HOME}/${_operand#'~'/}" ;;
-    esac
-    _canon="$(realpath "${_operand}" 2>/dev/null || printf '%s' "${_operand}")"
-
-    _tmp="${_file}.tmp.$$"
-    awk -v target="${_canon}" -v home="${HOME}" '
-      {
-        line = $0
-        sub(/#.*/, "", line)
-        sub(/^[ \t]+/, "", line)
-        sub(/[ \t]+$/, "", line)
-        if (line ~ /^\[.*\]$/) {
-          print $0
-          next
-        }
-        p = ""
-        n = 0
-        len = length(line)
-        in_q = 0
-        cur_tok = ""
-        for (idx = 1; idx <= len; idx++) {
-          c = substr(line, idx, 1)
-          if (c == "\"") {
-            in_q = !in_q
-          } else if ((c == " " || c == "\t") && !in_q) {
-            if (cur_tok != "") {
-              tokens[++n] = cur_tok
-              cur_tok = ""
-            }
-          } else {
-            cur_tok = cur_tok c
-          }
-        }
-        if (cur_tok != "") {
-          tokens[++n] = cur_tok
-        }
-
-        for (i = 1; i <= n; i++) {
-          tok = tokens[i]
-          tok_lower = tolower(tok)
-          if (tok_lower ~ /^(path|p)=/) {
-            sub(/^[a-zA-Z]+=[ \t]*/, "", tok)
-            p = tok
-            break
-          } else if (tok !~ /=/ && p == "") {
-            p = tok
-            break
-          }
-        }
-        if (p == "~") {
-          p = home
-        } else if (substr(p, 1, 2) == "~/") {
-          p = home substr(p, 2)
-        }
-        if (p == target) next
-        print $0
+  mkdir -p "${_sa_file%/*}" || return 1
+  _sa_tmp="$(mktemp "${_sa_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_sa_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  if test -f "${_sa_file}" && _source__is_declarative "${_sa_file}"; then
+    SHIMMER_SOURCE_ADDITIONS="${_sa_additions}" awk '
+      { lines[NR] = $0 }
+      /^[ \t]*\[/ {
+        if (tolower($0) ~ /^[ \t]*\[sources\]([ \t]*(#.*)?)$/ && !start) start = NR
       }
-    ' "${_file}" >"${_tmp}"
-    mv -f "${_tmp}" "${_file}"
+      END {
+        if (!start) printf "[sources]\n%s", ENVIRON["SHIMMER_SOURCE_ADDITIONS"]
+        for (i = 1; i <= NR; i++) {
+          print lines[i]
+          if (i == start) printf "%s", ENVIRON["SHIMMER_SOURCE_ADDITIONS"]
+        }
+      }
+    ' "${_sa_file}" >"${_sa_tmp}" || return 1
+  else
+    {
+      printf '[sources]\n'
+      if test -f "${_sa_file}"; then
+        while IFS= read -r _sa_line || test -n "${_sa_line}"; do
+          _sa_trim="${_sa_line#"${_sa_line%%[![:space:]]*}"}"
+          _sa_trim="${_sa_trim%"${_sa_trim##*[![:space:]]}"}"
+          case "${_sa_trim}" in
+            "" | "#"*) printf '%s\n' "${_sa_line}" ;;
+            *)
+              _sa_value="$(_source__format_value "${_sa_trim}")" || return 1
+              printf 'path=%s\n' "${_sa_value}"
+              ;;
+          esac
+        done <"${_sa_file}"
+      fi
+      printf '%s' "${_sa_additions}"
+    } >"${_sa_tmp}" || return 1
+  fi
+  mv -f "${_sa_tmp}" "${_sa_file}"
+)
+
+# @description Removes exact canonical matches without changing unrelated entries.
+# @arg $1 string Registry path or empty for default
+# @arg $@ string Directory paths to remove
+source__remove() (
+  _sd_file="${1:-}"
+  shift
+  if test -z "${_sd_file}"; then _sd_file="$(source__file_path)" || return 1; fi
+  _sd_paths='
+'
+  for _sd_operand; do
+    _sd_canon="$(_source__canonical "${_sd_operand}")" || return 1
+    _sd_paths="${_sd_paths}${_sd_canon}
+"
   done
-  return 0
-}
+  _sd_entries="$(_source__records "${_sd_file}")" || return 1
+  _sd_drop=""
+  while IFS='	' read -r _sd_nr _sd_path _sd_attrs; do
+    test -n "${_sd_nr}" || continue
+    _sd_canon="$(_source__canonical "${_sd_path}")" || return 1
+    case "${_sd_paths}" in
+      *"
+${_sd_canon}
+"*) _sd_drop="${_sd_drop} ${_sd_nr}" ;;
+    esac
+  done <<EOF
+${_sd_entries}
+EOF
+  if test -z "${_sd_drop}"; then
+    log__warn "No matching source directories were registered."
+    return 0
+  fi
+  _sd_tmp="$(mktemp "${_sd_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_sd_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  awk -v drop="${_sd_drop}" '
+    BEGIN { n = split(drop, items, " "); for (i = 1; i <= n; i++) skip[items[i]] = 1 }
+    !(NR in skip)
+  ' "${_sd_file}" >"${_sd_tmp}" || return 1
+  mv -f "${_sd_tmp}" "${_sd_file}"
+)
 
-# @description Prints configured sources line by line.
-# @arg $1 string Optional sources file path
-# @return 0
+# @description Prints configured sources and their attributes.
+# @arg $1 string Optional registry override
 source__list() {
-  _file="${1:-}"
-  source__read "${_file}"
-
+  source__read "${1:-}" || return 1
   if test -z "${SOURCE__ACTIVE_SOURCES}"; then
     printf 'No sources configured.\n'
     return 0
   fi
-
-  while IFS='	' read -r _src _seq _pfx _custom; do
-    test -n "${_src}" || continue
-    printf '%s (sequence=%s, prefix=%s)\n' "${_src}" "${_seq}" "${_pfx}"
+  while IFS='	' read -r _sl_src _sl_seq _sl_prefix _sl_custom; do
+    test -n "${_sl_src}" || continue
+    printf '%s (sequence=%s, prefix=%s)\n' "${_sl_src}" "${_sl_seq}" "${_sl_prefix}"
   done <<EOF
 ${SOURCE__ACTIVE_SOURCES}
 EOF
-  return 0
 }
 
 # @name refactor
@@ -672,6 +559,7 @@ refactor__parse_items() {
 # @arg $1 string Namespace / identity name (<as>)
 # @arg $2 string Bin items payload (comma-separated or multiple, optional)
 # @arg $3 string Profile items payload (comma-separated or multiple, optional)
+# @arg $4 string Optional staging directory at the same depth as the final overlay
 # @return 0 on success, non-zero on error
 refactor__create_overlay() {
   _as_name="$1"
@@ -689,7 +577,7 @@ refactor__create_overlay() {
   fi
 
   _config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer"
-  _overlay_dir="${_config_dir}/refactor/${_as_name}"
+  _overlay_dir="${4:-${_config_dir}/refactor/${_as_name}}"
 
   # Parse bin items if specified
   _bin_items=""
@@ -704,13 +592,14 @@ refactor__create_overlay() {
   fi
 
   # Create overlay category directories
-  if test -n "${_bin_items}"; then
+  if test -n "${_bin_payload}"; then
     _bin_dir="${_overlay_dir}/bin"
-    rm -rf "${_bin_dir}" && mkdir -p "${_bin_dir}"
+    _refactor__reset_category "${_bin_dir}" || return 1
 
     printf '%s\n' "${_bin_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue
       test -n "${_link}" || continue
+      _refactor__check_link_name "${_link}" || exit 1
 
       # Warn if binary lacks executable bits
       if ! test -x "${_target}"; then
@@ -719,26 +608,53 @@ refactor__create_overlay() {
 
       # Compute relative path from bin dir to target
       _rel_path="$(link__make_relative "${_bin_dir}" "${_target}")"
-      ln -sf "${_rel_path}" "${_bin_dir}/${_link}"
-    done
+      _refactor__install_link "${_rel_path}" "${_bin_dir}/${_link}" || exit 1
+    done || return 1
   fi
 
-  if test -n "${_profile_items}"; then
+  if test -n "${_profile_payload}"; then
     _profile_dir="${_overlay_dir}/profile.d"
-    rm -rf "${_profile_dir}" && mkdir -p "${_profile_dir}"
+    _refactor__reset_category "${_profile_dir}" || return 1
 
     printf '%s\n' "${_profile_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue
       test -n "${_link}" || continue
+      _refactor__check_link_name "${_link}" || exit 1
 
       # Compute relative path from profile.d dir to target
       _rel_path="$(link__make_relative "${_profile_dir}" "${_target}")"
-      ln -sf "${_rel_path}" "${_profile_dir}/${_link}"
-    done
+      _refactor__install_link "${_rel_path}" "${_profile_dir}/${_link}" || exit 1
+    done || return 1
   fi
 
   printf '%s\n' "${_overlay_dir}"
   return 0
+}
+
+_refactor__check_link_name() {
+  case "$1" in
+    . | .. | */*)
+      log__err "Invalid overlay link name: $1"
+      return 1
+      ;;
+  esac
+}
+
+_refactor__install_link() {
+  if test -e "$2" || test -L "$2"; then
+    log__err "Overlay destination already exists: $2"
+    return 1
+  fi
+  ln -s "$1" "$2"
+}
+
+_refactor__reset_category() {
+  _link__check_category "${1%/*}" "${1##*/}" || return 1
+  mkdir -p "$1" || return 1
+  for _refactor_old in "$1"/*; do
+    test -L "${_refactor_old}" || continue
+    rm -f "${_refactor_old}" || return 1
+  done
 }
 
 # @name opts
@@ -801,6 +717,9 @@ Positional Arguments:
 Session Manifest & Shell Startup:
   `shimmer` compiles a tamper-evident session manifest at:
     ${SHIMMER_MANIFEST_DIR:-<state-dir>/shimmer}/manifest.tsv
+  The checksum is embedded. Upgrade the startup loader before writing this
+  format. The upgraded loader can still read legacy manifest.cksum pairs.
+  Restore or regenerate a legacy pair before using an older loader again.
 
 Session Integrity Modes (Env: SHIMMER_INTEGRITY_MODE):
   halt         Abort session sourcing immediately on any cksum mismatch.
@@ -869,7 +788,7 @@ opts__parse() {
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
         case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor) ;;
-        *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
+          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
         esac
         OPT_MODE="${OPTARG}"
         shift
@@ -1196,6 +1115,40 @@ opts__normalize() {
 # @description Discovers package subdirectories, detects internal and external
 # collisions, and creates relative symlinks according to namespacing rules.
 
+# @description Resolves a directory path without creating missing components.
+# @arg $1 string Directory path, relative to the physical working directory
+# @return 0 on success emitting the absolute path, 1 for an unusable ancestor
+link__canonical_dir() (
+  case "$1" in
+    /*) _canonical_dir=/ ;;
+    *) _canonical_dir="$(pwd -P)" || return 1 ;;
+  esac
+  _remaining="$1"
+  while test -n "${_remaining}"; do
+    _component="${_remaining%%/*}"
+    case "${_remaining}" in
+      */*) _remaining="${_remaining#*/}" ;;
+      *) _remaining="" ;;
+    esac
+    case "${_component}" in
+      "" | .) continue ;;
+      ..)
+        _canonical_dir="${_canonical_dir%/*}"
+        _canonical_dir="${_canonical_dir:-/}"
+        ;;
+      *)
+        _next="${_canonical_dir%/}/${_component}"
+        if test -e "${_next}" || test -L "${_next}"; then
+          _canonical_dir="$(cd -P "${_next}" 2>/dev/null && pwd -P)" || return 1
+        else
+          _canonical_dir="${_next}"
+        fi
+        ;;
+    esac
+  done
+  printf '%s\n' "${_canonical_dir}"
+)
+
 # @description Computes relative path from source directory to target file/dir.
 # @arg $1 string Origin directory
 # @arg $2 string Target destination path
@@ -1314,7 +1267,7 @@ _link__get_sources() {
 
   # Read active sources from sources.list if available
   if command -v source__read >/dev/null 2>&1; then
-    source__read ""
+    source__read "" || return 1
     if test -n "${SOURCE__ACTIVE_SOURCES}"; then
       printf '%s' "${SOURCE__ACTIVE_SOURCES}" | sort -t'	' -k2,2n
       return 0
@@ -1341,27 +1294,96 @@ _link__resolve_hop() {
   test -n "${_rh_raw}" || return 1
   case "${_rh_raw}" in
     /*) _rh_full="${_rh_raw}" ;;
-    *) _rh_full="${_rh_link%/*}/${_rh_raw}" ;;
+    *)
+      case "${_rh_link}" in
+        */*) _rh_full="${_rh_link%/*}/${_rh_raw}" ;;
+        *) _rh_full="./${_rh_raw}" ;;
+      esac
+      ;;
   esac
-  _rh_dir="$(cd "${_rh_full%/*}" 2>/dev/null && pwd -P)" || return 1
-  printf '%s/%s\n' "${_rh_dir}" "${_rh_full##*/}"
+  _rh_dir="$(link__canonical_dir "${_rh_full%/*}/")" || return 1
+  printf '%s/%s\n' "${_rh_dir%/}" "${_rh_full##*/}"
   return 0
 }
+
+# @description Rejects categories that are not direct, non-symlink target children.
+_link__check_category() {
+  case "$2" in
+    "" | . | .. | */*)
+      log__err "Invalid target category: $2"
+      return 1
+      ;;
+  esac
+  if test -L "$1/$2" || { test -e "$1/$2" && ! test -d "$1/$2"; }; then
+    log__err "Target category is not a directory owned by the target: $1/$2"
+    return 1
+  fi
+}
+
+# @description Rejects paths that cannot be represented in the link plan.
+_link__check_plan_path() {
+  case "$1" in
+    *'	'* | *'
+'*)
+      log__err "Link plan paths must not contain tabs or newlines: $1"
+      return 1
+      ;;
+  esac
+}
+
+# @description Tests whether a symlink points into a source or matches a trusted prior pair.
+_link__is_owned() (
+  test -L "$1" || return 1
+  _owned_hop="$(_link__resolve_hop "$1")" || _owned_hop=""
+  _owned_real="$(realpath "$1" 2>/dev/null)" || _owned_real=""
+  while IFS='	' read -r _owned_root _owned_attrs; do
+    test -n "${_owned_root}" || continue
+    case "${_owned_hop}" in "${_owned_root}"/*) return 0 ;; esac
+    case "${_owned_real}" in "${_owned_root}"/*) return 0 ;; esac
+  done <<EOF
+$2
+EOF
+  if test -n "${3:-}"; then
+    while IFS='	' read -r _owned_link _owned_target; do
+      test "$1" = "$4/${_owned_link}" || continue
+      if test "${_owned_target}" = "${_owned_hop}" || test "${_owned_target}" = "${_owned_real}"; then
+        return 0
+      fi
+    done <<EOF
+$3
+EOF
+  fi
+  return 1
+)
 
 # @description Applies relative symlinks for all packages and categories across all sources.
 # @arg $1 string Source directory (legacy fallback or override)
 # @arg $2 string Target directory
 # @arg $3 string Space-separated categories
+# @arg $4 string "plan" to validate without mutating links
 # @return 0 on success
-link__apply() {
+link__apply() (
   _src_dir="${1:-}"
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
+  _plan_only="${4:-}"
+  set -f
+  # Categories are whitespace-delimited, not glob patterns.
+  # shellcheck disable=SC2086
+  set -- ${_cats}
+  set +f
+  _link__check_plan_path "${_tgt_dir}" || return 1
 
   _configured_sources="$(_link__get_sources "${_src_dir}")" || {
     log__err "No sources configured. Configure a source root first: shimmer dir add <path>"
     return 1
   }
+  _prior_links=""
+  if command -v manifest__ownership >/dev/null 2>&1; then
+    _prior_links="$(manifest__ownership "${_tgt_dir}")" || return 1
+  fi
+  _ownership_sources="${_configured_sources}
+${LINK__PREVIOUS_SOURCES:-}"
 
   _max_seq=0
   while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
@@ -1383,7 +1405,9 @@ EOF
   _all_collisions=""
   _all_external_warnings=""
 
-  for _cat in ${_cats}; do
+  _plan=""
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
     _candidate_files=""
     _candidate_basenames=""
 
@@ -1399,25 +1423,30 @@ EOF
       fi
       _custom_flag="${_source_custom:-0}"
 
-      if test ! -d "${_source_root}"; then
+      _scan_root="${_source_root}"
+      if test "${_source_root}" = "${LINK__OVERLAY_DIR:-}"; then
+        _scan_root="${LINK__OVERLAY_STAGE}"
+      fi
+      if test ! -d "${_scan_root}"; then
         log__warn "Source directory does not exist or is unmounted: ${_source_root}"
         continue
       fi
 
       # Check root-level category directory (self-package or refactor overlay)
-      if test -d "${_source_root}/${_cat}"; then
+      if test -d "${_scan_root}/${_cat}"; then
         _root_pkg="${_source_root##*/}"
-        for _file in "${_source_root}/${_cat}"/*; do
+        for _file in "${_scan_root}/${_cat}"/*; do
           test -e "${_file}" || continue
+          _link__check_plan_path "${_file}" || return 1
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
+          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_source_root}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
         done
       fi
 
-      for _pkg_dir in "${_source_root}"/*; do
+      for _pkg_dir in "${_scan_root}"/*; do
         test -d "${_pkg_dir}" || continue
         _pkg="${_pkg_dir##*/}"
         case "${_pkg}" in
@@ -1429,8 +1458,9 @@ EOF
 
         for _file in "${_cat_dir}"/*; do
           test -e "${_file}" || continue
+          _link__check_plan_path "${_file}" || return 1
           _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_file}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
+          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_source_root}/${_pkg}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
 "
           _candidate_basenames="${_candidate_basenames}${_bname}
 "
@@ -1454,37 +1484,12 @@ EOF
       IFS='	'
       while read -r _p _b _f _pfx _root _seq _custom _is_root; do
         test -n "${_p}" || continue
-        _dest="${_tgt_subdir}/${_b}"
-        _is_ext=0
-        if test -e "${_dest}" || test -L "${_dest}"; then
-          if test -L "${_dest}"; then
-            _hop_tgt="$(_link__resolve_hop "${_dest}" || true)"
-            _resolved_tgt="$(realpath "${_dest}" 2>/dev/null || readlink "${_dest}" 2>/dev/null || true)"
-            _is_known_src=0
-            while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-              test -n "${_s_root}" || continue
-              case "${_hop_tgt}" in
-                "${_s_root}"/*)
-                  _is_known_src=1
-                  break
-                  ;;
-              esac
-              case "${_resolved_tgt}" in
-                "${_s_root}"/*)
-                  _is_known_src=1
-                  break
-                  ;;
-              esac
-            done <<SEOF
-${_configured_sources}
-SEOF
-            test "${_is_known_src}" -eq 0 && _is_ext=1
-          else
-            _is_ext=1
-          fi
+        if test "${_custom}" = 1 && test "${_is_root}" != 1; then
+          continue
         fi
-
-        if test "${_is_ext}" -eq 1; then
+        _dest="${_tgt_subdir}/${_b}"
+        if { test -e "${_dest}" || test -L "${_dest}"; } &&
+          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
           _ext_collisions="${_ext_collisions}${_b}	${_p}
 "
         fi
@@ -1501,8 +1506,7 @@ EOF
       fi
     fi
 
-    # Build desired (link_name, source_file, rel_src) set prior to directory mutations
-    _desired_links=""
+    # Record final destinations for all categories before changing any of them.
     if test -n "${_candidate_files}"; then
       while IFS='	' read -r _p _b _f _pfx _root _seq _custom _is_root; do
         test -n "${_p}" || continue
@@ -1520,12 +1524,8 @@ EOF
               _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
             fi
           fi
-        elif test "${_custom}" = "1" && test -n "${_pfx}"; then
-          if test "${_is_root}" = "1"; then
-            _link_name="${_pfx}--${_b}"
-          else
-            _link_name="${_pfx}--${_p}--${_b}"
-          fi
+        elif test "${_custom}" = "1" && test "${_is_root}" != "1"; then
+          _link_name="${_pfx}--${_p}--${_b}"
         else
           _is_dup=0
           if test -n "${_duplicates}"; then
@@ -1561,85 +1561,76 @@ ${_b}
           fi
         fi
 
-        _rel_src="$(link__make_relative "${_tgt_subdir}" "${_f}")"
-        _desired_links="${_desired_links}${_link_name}	${_f}	${_rel_src}
+        case "${_link_name}" in
+          "" | . | .. | */*)
+            log__err "Invalid generated link name: ${_link_name}"
+            return 1
+            ;;
+        esac
+        _dest="${_tgt_subdir}/${_link_name}"
+        _link__check_plan_path "${_dest}" || return 1
+        if { test -e "${_dest}" || test -L "${_dest}"; } &&
+          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+          log__err "Cannot link ${_f}: destination is occupied by an unmanaged entry: ${_dest}"
+          return 1
+        fi
+        _plan="${_plan}${_dest}	${_f}
 "
       done <<EOF
 ${_candidate_files}
 EOF
     fi
+  done
 
-    # Prune orphaned or superseded managed symlinks in target subdirectory
+  if ! _conflicts="$(printf '%s' "${_plan}" | awk -F '\t' '
+    $1 in source && source[$1] != $2 {
+      printf "Conflicting sources for %s: %s and %s. Use distinct prefix= values where applicable.\n", $1, source[$1], $2
+      failed = 1
+    }
+    { source[$1] = $2 }
+    END { exit failed }
+  ')"; then
+    log__err "${_conflicts}"
+    return 1
+  fi
+  test "${_plan_only}" != plan || return 0
+
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
+    _tgt_subdir="${_tgt_dir}/${_cat}"
     if test -d "${_tgt_subdir}"; then
       for _existing in "${_tgt_subdir}"/*; do
         test -L "${_existing}" || continue
-        _existing_name="${_existing##*/}"
-        _hop_target="$(_link__resolve_hop "${_existing}" || true)"
-        _dest_target="$(realpath "${_existing}" 2>/dev/null || readlink "${_existing}" 2>/dev/null || true)"
-
-        _is_desired=0
-        if test -n "${_desired_links}"; then
-          while IFS='	' read -r _d_name _d_file _d_rel; do
-            test -n "${_d_name}" || continue
-            if test "${_existing_name}" = "${_d_name}"; then
-              if test "${_hop_target}" = "${_d_file}" || test "${_dest_target}" = "${_d_file}"; then
-                _is_desired=1
-                break
-              fi
-            fi
-          done <<EOF
-${_desired_links}
-EOF
-        fi
-
-        if test "${_is_desired}" -eq 0; then
-          _should_prune=0
-          if test ! -e "${_existing}" || test ! -e "${_dest_target}"; then
-            _should_prune=1
-          else
-            while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-              test -n "${_s_root}" || continue
-              case "${_hop_target}" in
-                "${_s_root}"/*)
-                  _should_prune=1
-                  break
-                  ;;
-              esac
-              case "${_dest_target}" in
-                "${_s_root}"/*)
-                  _should_prune=1
-                  break
-                  ;;
-              esac
-            done <<SEOF
-${_configured_sources}
-SEOF
-            _m_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
-            if test "${_should_prune}" -eq 0 && test -f "${_m_file}"; then
-              _rel_check="${_cat}/${_existing_name}"
-              if grep -Fq "	${_dest_target}	" "${_m_file}" 2>/dev/null || grep -Fq "	${_rel_check}" "${_m_file}" 2>/dev/null; then
-                _should_prune=1
-              fi
-            fi
-          fi
-
-          if test "${_should_prune}" -eq 1; then
-            rm -f "${_existing}"
-          fi
+        case "
+${_plan}" in
+          *"
+${_existing}	"*) continue ;;
+        esac
+        if _link__is_owned "${_existing}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+          rm -f "${_existing}" || return 1
         fi
       done
     fi
-
-    test -n "${_desired_links}" || continue
-    test -d "${_tgt_subdir}" || mkdir -p "${_tgt_subdir}"
-
-    while IFS='	' read -r _d_name _d_file _d_rel; do
-      test -n "${_d_name}" || continue
-      ln -sf "${_d_rel}" "${_tgt_subdir}/${_d_name}"
-    done <<EOF
-${_desired_links}
-EOF
   done
+
+  while IFS='	' read -r _dest _file; do
+    test -n "${_dest}" || continue
+    _tgt_subdir="${_dest%/*}"
+    _link__check_category "${_tgt_dir}" "${_tgt_subdir##*/}" || return 1
+    mkdir -p "${_tgt_subdir}" || return 1
+    _rel_src="$(link__make_relative "${_tgt_subdir}" "${_file}")" || return 1
+    if test -e "${_dest}" || test -L "${_dest}"; then
+      if ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+        log__err "Destination changed since preflight: ${_dest}"
+        return 1
+      fi
+      test "$(readlink "${_dest}")" != "${_rel_src}" || continue
+      rm -f "${_dest}" || return 1
+    fi
+    ln -s "${_rel_src}" "${_dest}" || return 1
+  done <<EOF
+${_plan}
+EOF
 
   # Emit external collision warnings first
   if test -n "${_all_external_warnings}"; then
@@ -1655,17 +1646,24 @@ EOF
   fi
 
   return 0
-}
+)
 
 # @description Prunes managed symlinks whose canonical targets resolve in any configured source.
 # @arg $1 string Source directory (fallback)
 # @arg $2 string Target directory
 # @arg $3 string Space-separated categories
 # @return 0 on success
-link__remove() {
+link__remove() (
   _src_dir="${1:-}"
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
+  set -f
+  # shellcheck disable=SC2086
+  set -- ${_cats}
+  set +f
+  for _cat; do
+    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
+  done
 
   if test -n "${_src_dir}"; then
     _canon_src="$(realpath "${_src_dir}" 2>/dev/null || printf '%s' "${_src_dir}")"
@@ -1674,7 +1672,7 @@ link__remove() {
     _configured_sources="$(_link__get_sources "${_src_dir}")" || return 0
   fi
 
-  for _cat in ${_cats}; do
+  for _cat; do
     _tgt_subdir="${_tgt_dir}/${_cat}"
     test -d "${_tgt_subdir}" || continue
 
@@ -1709,7 +1707,7 @@ EOF
   done
 
   return 0
-}
+)
 
 # @description Outputs sorted list of configured sources with sequence, prefix, and packages.
 # @arg $1 string Source directory (fallback)
@@ -1868,23 +1866,41 @@ manifest__compute_sig() {
   return 0
 }
 
-# @description Resolves a symlink by one hop without following nested symlinks.
-# @arg $1 string Path to symlink
-# @return 0 on success emitting canonical one-hop path, 1 on failure
-_manifest__resolve_hop() {
-  _mrh_link="${1}"
-  _mrh_raw="$(readlink "${_mrh_link}" 2>/dev/null || true)"
-  test -n "${_mrh_raw}" || return 1
-  case "${_mrh_raw}" in
-    /*) _mrh_full="${_mrh_raw}" ;;
-    *) _mrh_full="${_mrh_link%/*}/${_mrh_raw}" ;;
-  esac
-  _mrh_dir="$(cd "${_mrh_full%/*}" 2>/dev/null && pwd -P)" || return 1
-  printf '%s/%s\n' "${_mrh_dir}" "${_mrh_full##*/}"
-  return 0
-}
+# @description Publishes a complete target-bound session manifest.
+manifest__publish() (
+  _mp_file="$1"
+  _mp_payload="$2"
+  if test -L "${_mp_file}" || { test -e "${_mp_file}" && ! test -f "${_mp_file}"; }; then
+    log__err "Not a regular manifest destination: ${_mp_file}"
+    return 1
+  fi
+  _mp_tmp="$(mktemp "${_mp_file}.tmp.XXXXXX")" || return 1
+  trap 'rm -f "${_mp_tmp}"' EXIT
+  trap 'exit 1' HUP INT TERM
+  _mp_ck="$(printf '%s' "${_mp_payload}" | cksum)" || return 1
+  {
+    printf '#shimmer-manifest-v1\t%s\n' "${_mp_ck%% *}" &&
+      printf '%s' "${_mp_payload}"
+  } >"${_mp_tmp}" && mv -f "${_mp_tmp}" "${_mp_file}"
+)
 
-# @description Compiles session manifest and sidecar cksum for managed symlinks.
+# @description Emits prior link and target pairs only from a verified, target-bound snapshot.
+manifest__ownership() (
+  _mo_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
+  test -f "${_mo_file}" || return 0
+  _mo_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-ownership.XXXXXX")" || return 1
+  trap 'rm -f "${_mo_snapshot}"' EXIT
+  cat "${_mo_file}" >"${_mo_snapshot}" || return 1
+  IFS= read -r _mo_header <"${_mo_snapshot}" || return 0
+  case "${_mo_header}" in '#shimmer-manifest-v1	'*) ;; *) return 0 ;; esac
+  _mo_ck="$(tail -n +2 "${_mo_snapshot}" | cksum)" || return 1
+  test "${_mo_header#*'	'}" = "${_mo_ck%% *}" || return 0
+  test "$(sed -n '2p' "${_mo_snapshot}")" = '#type	real_path	spec_data	link_path' || return 0
+  test "$(sed -n '3p' "${_mo_snapshot}")" = "#target	$1" || return 0
+  awk -F '\t' '($1 == "P" || $1 == "B") && NF == 4 { print $4 "\t" $2 }' "${_mo_snapshot}"
+)
+
+# @description Compiles and publishes a session manifest for managed symlinks.
 # @arg $1 string Target directory
 # @arg $2 string Source directory
 # @arg $3 string State directory
@@ -1899,15 +1915,14 @@ manifest__compile() {
   _m_dir="${SHIMMER_MANIFEST_DIR:-${_state_dir}/shimmer}"
   test -d "${_m_dir}" || mkdir -p "${_m_dir}"
   _m_file="${_m_dir}/manifest.tsv"
-  _h_file="${_m_dir}/manifest.cksum"
-
   _entries="#type	real_path	spec_data	link_path
+#target	${_tgt_dir}
 "
 
   # Resolve sources for checking ownership
   _known_sources=""
   if command -v source__read >/dev/null 2>&1; then
-    source__read ""
+    source__read "" || return 1
     _known_sources="${SOURCE__ACTIVE_SOURCES}"
   fi
   if test -z "${_known_sources}" && test -n "${_src_dir}"; then
@@ -1919,7 +1934,9 @@ manifest__compile() {
 
   for _cat in profile.d bin; do
     _cat_dir="${_tgt_dir}/${_cat}"
-    test -d "${_cat_dir}" || continue
+    if test ! -d "${_cat_dir}" || test -L "${_cat_dir}"; then
+      continue
+    fi
     _type_code="B"
     test "${_cat}" = "profile.d" && _type_code="P"
 
@@ -1930,7 +1947,7 @@ manifest__compile() {
         */load-manifest.sh | *--load-manifest.sh) continue ;;
       esac
 
-      _hop_tgt="$(_manifest__resolve_hop "${_item}" || true)"
+      _hop_tgt="$(_link__resolve_hop "${_item}" || true)"
       _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"
 
       _is_owned=0
@@ -2004,10 +2021,7 @@ ${_cat_items}
 EOF
   done
 
-  printf '%s' "${_entries}" >"${_m_file}"
-  _manifest_ck="$(cksum "${_m_file}" 2>/dev/null)"
-  printf '%s\n' "${_manifest_ck%% *}" >"${_h_file}"
-  return 0
+  manifest__publish "${_m_file}" "${_entries}"
 }
 
 # @name main
@@ -2015,10 +2029,120 @@ EOF
 # @description Coordinates option parsing, concurrency locking, command dispatch
 # (apply, remove, cksum, list, dir add/rm, refactor), and manifest compilation.
 
+# @description Locks both registry candidates before any fallback selection.
+_main__lock_resources() {
+  if ! { _config="$(link__canonical_dir "${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer")" &&
+    _state="$(link__canonical_dir "${CMD__STATE_DIR}/shimmer")" &&
+    _manifest="$(link__canonical_dir "${SHIMMER_MANIFEST_DIR:-${_state}}")"; }; then
+    log__err "Cannot resolve registry or manifest directory."
+    return 1
+  fi
+  SHIMMER_MANIFEST_DIR="${_manifest}"
+  _config_registry="${_config}/sources.list"
+  _state_registry="${_state}/sources.list"
+  for _registry in "${_config_registry}" "${_state_registry}"; do
+    if test -L "${_registry}"; then
+      _canonical_registry="$(realpath "${_registry}")" || return 1
+      lock__acquire "${_canonical_registry}" || return 1
+    fi
+  done
+  lock__acquire "${CMD__TARGET_DIR}" &&
+    lock__acquire "${_config_registry}" || return 1
+  if test "${_state}" != "${_config}"; then
+    lock__acquire "${_state_registry}" || return 1
+  fi
+  if test "${CMD__MODE}" = refactor; then
+    case "${CMD__REFACTOR_AS}" in
+      "" | . | .. | */*)
+        log__err "Invalid overlay namespace: ${CMD__REFACTOR_AS}"
+        return 1
+        ;;
+    esac
+    _overlay_parent="$(link__canonical_dir "${_config}/refactor")" || return 1
+    lock__acquire "${_overlay_parent}/${CMD__REFACTOR_AS}" || return 1
+  fi
+  lock__acquire "${_manifest}/manifest.tsv"
+}
+
+_main__cleanup() {
+  test -z "${MAIN__REGISTRY_STAGE:-}" || rm -f "${MAIN__REGISTRY_STAGE}"
+  test -z "${LINK__OVERLAY_STAGE:-}" || rm -rf "${LINK__OVERLAY_STAGE}"
+  lock__release
+}
+
+_main__stage_registry() {
+  MAIN__REGISTRY="$(source__file_path)" || return 1
+  if test -e "${MAIN__REGISTRY}" && ! test -f "${MAIN__REGISTRY}"; then
+    log__err "Not a regular source registry: ${MAIN__REGISTRY}"
+    return 1
+  fi
+  MAIN__REGISTRY_STAGE="$(mktemp "${MAIN__REGISTRY}.stage.XXXXXX")" || return 1
+  if test -f "${MAIN__REGISTRY}"; then
+    cat "${MAIN__REGISTRY}" >"${MAIN__REGISTRY_STAGE}" || return 1
+  fi
+}
+
+_main__preflight_registry() {
+  SOURCE__READ_OVERRIDE="${MAIN__REGISTRY_STAGE}" \
+    link__apply "${CMD__SOURCE_DIR}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}" plan
+}
+
+_main__commit_registry() {
+  if test -f "${MAIN__REGISTRY}" && cmp -s "${MAIN__REGISTRY_STAGE}" "${MAIN__REGISTRY}"; then
+    return 0
+  fi
+  if ! test -f "${MAIN__REGISTRY}" && ! test -s "${MAIN__REGISTRY_STAGE}"; then
+    return 0
+  fi
+  mv -f "${MAIN__REGISTRY_STAGE}" "${MAIN__REGISTRY}"
+}
+
+_main__prepare_overlay() {
+  LINK__OVERLAY_DIR="${_overlay_parent}/${CMD__REFACTOR_AS}"
+  if test -L "${LINK__OVERLAY_DIR}" || { test -e "${LINK__OVERLAY_DIR}" && ! test -d "${LINK__OVERLAY_DIR}"; }; then
+    log__err "Invalid overlay directory: ${LINK__OVERLAY_DIR}"
+    return 1
+  fi
+  LINK__OVERLAY_STAGE="$(mktemp -d "${_overlay_parent}/.overlay-stage.XXXXXX")" || return 1
+  if test -d "${LINK__OVERLAY_DIR}"; then
+    cp -RP "${LINK__OVERLAY_DIR}/." "${LINK__OVERLAY_STAGE}" || return 1
+  fi
+  refactor__create_overlay "${CMD__REFACTOR_AS}" "${CMD__REFACTOR_BIN}" \
+    "${CMD__REFACTOR_PROFILE}" "${LINK__OVERLAY_STAGE}" >/dev/null
+}
+
+_main__commit_overlay() {
+  _overlay_backup=""
+  if test -d "${LINK__OVERLAY_DIR}"; then
+    _overlay_backup="$(mktemp -d "${_overlay_parent}/.overlay-backup.XXXXXX")" || return 1
+    if ! mv "${LINK__OVERLAY_DIR}" "${_overlay_backup}/previous"; then
+      rmdir "${_overlay_backup}"
+      return 1
+    fi
+  fi
+  if ! mv "${LINK__OVERLAY_STAGE}" "${LINK__OVERLAY_DIR}"; then
+    if test -n "${_overlay_backup}"; then
+      if mv "${_overlay_backup}/previous" "${LINK__OVERLAY_DIR}"; then
+        rmdir "${_overlay_backup}"
+      else
+        log__err "Previous overlay retained at ${_overlay_backup}/previous."
+      fi
+    fi
+    return 1
+  fi
+  test -z "${_overlay_backup}" || rm -rf "${_overlay_backup}"
+  unset LINK__OVERLAY_DIR LINK__OVERLAY_STAGE
+}
+
 # @description Primary entrypoint function dispatching shimmer actions.
 # @arg $@ Arguments passed from command line
 # @return Exit code of the executed operation
 main() {
+  MAIN__REGISTRY_STAGE=""
+  LINK__OVERLAY_DIR=""
+  LINK__OVERLAY_STAGE=""
+  LINK__PREVIOUS_SOURCES=""
+  SOURCE__READ_OVERRIDE=""
   opts__normalize "$@" || exit $?
 
   # Read-only list modes can return immediately without locking
@@ -2035,32 +2159,38 @@ main() {
       ;;
   esac
 
-  # Acquire lock for all mutations (apply, remove, cksum, dir add, dir rm, refactor)
-  lock__acquire "${CMD__STATE_DIR}" "${CMD__TARGET_DIR}" || exit 1
-  trap 'lock__release' EXIT INT TERM HUP
+  if ! _canonical_target="$(link__canonical_dir "${CMD__TARGET_DIR}")"; then
+    log__err "Cannot resolve target directory: ${CMD__TARGET_DIR}"
+    return 1
+  fi
+  CMD__TARGET_DIR="${_canonical_target}"
+
+  trap '_main__cleanup' EXIT
+  trap 'exit 1' INT TERM HUP
+  _main__lock_resources || exit 1
 
   case "${CMD__MODE}" in
     dir)
+      _main__stage_registry || exit 1
       case "${CMD__DIR_ACTION}" in
         add)
-          eval "source__add \"\" ${CMD__DIR_REST}" || exit $?
+          eval 'source__add "${MAIN__REGISTRY_STAGE}" '"${CMD__DIR_REST}" || exit $?
           ;;
         remove)
-          # First prune links owned by the removed source(s)
-          eval "set -- ${CMD__DIR_REST}"
-          for _rm_arg in "$@"; do
-            link__remove "${_rm_arg}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}"
-          done
-          # Then remove from sources.list
-          eval "source__remove \"\" ${CMD__DIR_REST}" || exit $?
+          source__read "" || exit 1
+          LINK__PREVIOUS_SOURCES="${SOURCE__ACTIVE_SOURCES}"
+          eval 'source__remove "${MAIN__REGISTRY_STAGE}" '"${CMD__DIR_REST}" || exit $?
           ;;
       esac
+      _main__preflight_registry && _main__commit_registry || exit 1
       # After dir add or dir rm, immediately reconcile symlinks and manifest
       CMD__MODE="apply"
       ;;
     refactor)
-      _overlay_path="$(refactor__create_overlay "${CMD__REFACTOR_AS}" "${CMD__REFACTOR_BIN}" "${CMD__REFACTOR_PROFILE}")" || exit $?
-      source__add "" "path=${_overlay_path}" "as=${CMD__REFACTOR_AS}" || exit $?
+      _main__stage_registry && _main__prepare_overlay || exit 1
+      source__add "${MAIN__REGISTRY_STAGE}" "path=${LINK__OVERLAY_DIR}" "as=${CMD__REFACTOR_AS}" || exit $?
+      _main__preflight_registry || exit 1
+      _main__commit_overlay && _main__commit_registry || exit 1
       CMD__MODE="apply"
       ;;
   esac

@@ -68,6 +68,64 @@ teardown() {
   [ -L "${TARGET_DIR}/bin/foo--foo-thang" ]
 }
 
+@test "an occupied fallback leaves all target categories unchanged" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TARGET_DIR}/bin" "${TARGET_DIR}/profile.d"
+  printf 'external\n' > "${TARGET_DIR}/bin/foo-thang"
+  printf 'fallback\n' > "${TARGET_DIR}/bin/foo--foo-thang"
+  ln -s "${SANDBOX}/foo/profile.d/some.lib" "${TARGET_DIR}/profile.d/old-name"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer profile.d bin
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"foo--foo-thang"* ]]
+  [ "$(cat "${TARGET_DIR}/bin/foo--foo-thang")" = fallback ]
+  [ -L "${TARGET_DIR}/profile.d/old-name" ]
+  [ ! -e "${TARGET_DIR}/profile.d/shimmer--load-manifest.sh" ]
+}
+
+@test "ambiguous final names report both sources without installing links" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TEST_DIR}/first/pkg/bin" "${TEST_DIR}/second/pkg/bin" "${XDG_CONFIG_HOME}/shimmer"
+  touch "${TEST_DIR}/first/pkg/bin/tool" "${TEST_DIR}/second/pkg/bin/tool"
+  printf '[sources]\npath=%s\npath=%s\n' "${TEST_DIR}/first" "${TEST_DIR}/second" > "${XDG_CONFIG_HOME}/shimmer/sources.list"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer bin
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"bin/pkg--tool"* ]]
+  [[ "$output" == *"${TEST_DIR}/first/pkg/bin/tool"* ]]
+  [[ "$output" == *"${TEST_DIR}/second/pkg/bin/tool"* ]]
+  [[ "$output" == *"prefix="* ]]
+  [ ! -e "${TARGET_DIR}/bin" ]
+}
+
+@test "a destination category symlink cannot redirect link reconciliation" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TARGET_DIR}" "${TEST_DIR}/outside"
+  ln -s "${TEST_DIR}/outside" "${TARGET_DIR}/bin"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer profile.d bin
+  [ "$status" -ne 0 ]
+  [ -L "${TARGET_DIR}/bin" ]
+  [ ! -e "${TEST_DIR}/outside/foo-thang" ]
+  [ ! -e "${TARGET_DIR}/profile.d" ]
+}
+
+@test "pruning preserves an unrelated dangling symlink" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  mkdir -p "${TARGET_DIR}/bin"
+  ln -s "${TEST_DIR}/absent" "${TARGET_DIR}/bin/unrelated"
+  ln -s "${SANDBOX}/foo/bin/absent" "${TARGET_DIR}/bin/owned-obsolete"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer bin
+  [ "$status" -eq 0 ]
+  [ "$(readlink "${TARGET_DIR}/bin/unrelated")" = "${TEST_DIR}/absent" ]
+  [ ! -L "${TARGET_DIR}/bin/owned-obsolete" ]
+}
+
 @test "remove mode preserves external files and symlinks" {
   cd "${SANDBOX}"
   export TARGET_DIR="${TEST_DIR}/target"

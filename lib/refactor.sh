@@ -85,6 +85,7 @@ refactor__parse_items() {
 # @arg $1 string Namespace / identity name (<as>)
 # @arg $2 string Bin items payload (comma-separated or multiple, optional)
 # @arg $3 string Profile items payload (comma-separated or multiple, optional)
+# @arg $4 string Optional staging directory at the same depth as the final overlay
 # @return 0 on success, non-zero on error
 refactor__create_overlay() {
   _as_name="$1"
@@ -102,7 +103,7 @@ refactor__create_overlay() {
   fi
 
   _config_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/shimmer"
-  _overlay_dir="${_config_dir}/refactor/${_as_name}"
+  _overlay_dir="${4:-${_config_dir}/refactor/${_as_name}}"
 
   # Parse bin items if specified
   _bin_items=""
@@ -117,13 +118,14 @@ refactor__create_overlay() {
   fi
 
   # Create overlay category directories
-  if test -n "${_bin_items}"; then
+  if test -n "${_bin_payload}"; then
     _bin_dir="${_overlay_dir}/bin"
-    rm -rf "${_bin_dir}" && mkdir -p "${_bin_dir}"
+    _refactor__reset_category "${_bin_dir}" || return 1
 
     printf '%s\n' "${_bin_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue
       test -n "${_link}" || continue
+      _refactor__check_link_name "${_link}" || exit 1
 
       # Warn if binary lacks executable bits
       if ! test -x "${_target}"; then
@@ -132,24 +134,51 @@ refactor__create_overlay() {
 
       # Compute relative path from bin dir to target
       _rel_path="$(link__make_relative "${_bin_dir}" "${_target}")"
-      ln -sf "${_rel_path}" "${_bin_dir}/${_link}"
-    done
+      _refactor__install_link "${_rel_path}" "${_bin_dir}/${_link}" || exit 1
+    done || return 1
   fi
 
-  if test -n "${_profile_items}"; then
+  if test -n "${_profile_payload}"; then
     _profile_dir="${_overlay_dir}/profile.d"
-    rm -rf "${_profile_dir}" && mkdir -p "${_profile_dir}"
+    _refactor__reset_category "${_profile_dir}" || return 1
 
     printf '%s\n' "${_profile_items}" | while IFS="$(printf '\t')" read -r _target _link; do
       test -n "${_target}" || continue
       test -n "${_link}" || continue
+      _refactor__check_link_name "${_link}" || exit 1
 
       # Compute relative path from profile.d dir to target
       _rel_path="$(link__make_relative "${_profile_dir}" "${_target}")"
-      ln -sf "${_rel_path}" "${_profile_dir}/${_link}"
-    done
+      _refactor__install_link "${_rel_path}" "${_profile_dir}/${_link}" || exit 1
+    done || return 1
   fi
 
   printf '%s\n' "${_overlay_dir}"
   return 0
+}
+
+_refactor__check_link_name() {
+  case "$1" in
+    . | .. | */*)
+      log__err "Invalid overlay link name: $1"
+      return 1
+      ;;
+  esac
+}
+
+_refactor__install_link() {
+  if test -e "$2" || test -L "$2"; then
+    log__err "Overlay destination already exists: $2"
+    return 1
+  fi
+  ln -s "$1" "$2"
+}
+
+_refactor__reset_category() {
+  _link__check_category "${1%/*}" "${1##*/}" || return 1
+  mkdir -p "$1" || return 1
+  for _refactor_old in "$1"/*; do
+    test -L "${_refactor_old}" || continue
+    rm -f "${_refactor_old}" || return 1
+  done
 }
