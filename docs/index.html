@@ -217,6 +217,17 @@
           font-weight: var(--shm-font-weight-bold);
         }
 
+        .c-shm-version {
+          font-family: var(--shm-font-family-code);
+          font-size: var(--shm-font-size-xs);
+          padding: 0.15rem 0.5rem;
+          border-radius: 999px;
+          border: 1px solid var(--shm-color-border-default);
+          background-color: var(--shm-color-bg-subtle);
+          color: var(--shm-color-text-muted);
+          font-weight: var(--shm-font-weight-medium);
+        }
+
         .c-shm-header__nav {
           display: flex;
           align-items: center;
@@ -492,6 +503,7 @@
       <div class="c-shm-header__inner">
         <a class="c-shm-header__brand" href="#hero">
           <span>Shimmer</span>
+          <span class="c-shm-version"><!-- SHIMMER_VERSION -->dev<!-- /SHIMMER_VERSION --></span>
         </a>
         <nav aria-label="Documentation Categories">
           <ul class="c-shm-header__nav">
@@ -607,6 +619,28 @@
                   <code>prefix=demo</code> namespaces the command, and the profile link starts
                   with <code>50</code> to reflect its startup order.
                 </p>
+              </div>
+            </div>
+
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">3</div>
+              <div class="c-shm-step__content">
+                <h3>Try the Interactive Multi-Shell Sandbox</h3>
+                <p>
+                  Run built-in walkthroughs or reproduce issues against the latest
+                  <code>bash</code>, <code>dash</code>, <code>ksh</code>, and <code>zsh</code>
+                  releases inside an ephemeral container:
+                </p>
+                <pre><code># Build once (or pass SHELL_FAMILY=dash|ksh|zsh)
+docker build -f dockerfile.sandbox --build-arg SHELL_FAMILY=bash --build-arg SHELL_VERSION=latest -t shimmer-sandbox .
+
+# Run a walkthrough and inspect the resulting links interactively
+mise run sandbox:01-quickstart
+# Or directly with Docker (override shell without rebuilding):
+docker run --rm -it shimmer-sandbox --shell zsh --interactive 01-quickstart
+
+# Reproduce a bug from a read-only local directory (sources/, target/, config/, run.sh)
+docker run --rm -v "$PWD/my-repro:/scenario:ro" shimmer-sandbox --shell dash --verify</code></pre>
               </div>
             </div>
           </div>
@@ -820,7 +854,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
     </main>
 
     <footer class="c-shm-footer">
-      <p>Shimmer — POSIX Shim and Symlink Manager. Documentation structured following Diataxis.</p>
+      <p>Shimmer <!-- SHIMMER_VERSION -->dev<!-- /SHIMMER_VERSION --> — POSIX Shim and Symlink Manager. Documentation structured following Diataxis.</p>
     </footer>
 
     <script>

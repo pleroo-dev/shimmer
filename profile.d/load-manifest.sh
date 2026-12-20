@@ -565,12 +565,16 @@ _shimmer_teardown() {
   unset _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_abbrev_cksum _shimmer_paused_resp
   unset _shimmer_missing _shimmer_perm _shimmer_test_date
   unset _shimmer_bash_src _shimmer_ck _shimmer_lock _shimmer_payload _shimmer_status _shimmer_tmp _shimmer_word
-  unset -f _shimmer_capture _shimmer_publish _shimmer_clear_snapshot _shimmer_is_writable
-  unset -f _shimmer_now _shimmer_diff _shimmer_stat_meta _shimmer_quote_word
-  unset -f _shimmer_detect_invocation _shimmer_init_state _shimmer_gate_auto_update
-  unset -f _shimmer_verify_entries _shimmer_emit_eval_entry _shimmer_source_entry
-  unset -f _shimmer_process_queue _shimmer_emit_summary _shimmer_run
-  unset -f _shimmer_teardown
+  for _shimmer_fn in \
+    _shimmer_capture _shimmer_publish _shimmer_clear_snapshot _shimmer_is_writable \
+    _shimmer_now _shimmer_diff _shimmer_stat_meta _shimmer_quote_word \
+    _shimmer_detect_invocation _shimmer_init_state _shimmer_gate_auto_update \
+    _shimmer_verify_entries _shimmer_emit_eval_entry _shimmer_source_entry \
+    _shimmer_process_queue _shimmer_emit_summary _shimmer_run; do
+    unset -f "${_shimmer_fn}" 2>/dev/null || true
+  done
+  unset _shimmer_fn
+  unset -f _shimmer_teardown 2>/dev/null || true
 }
 
 _shimmer_rc=0

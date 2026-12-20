@@ -1,0 +1,83 @@
+["sandbox:build"]
+description = "Build sandbox container image (honors SHIMMER_SANDBOX_SHELL / SHIMMER_SANDBOX_VERSION)"
+depends = ["build"]
+run = '''
+#!/bin/sh
+set -eu
+if ! command -v docker >/dev/null 2>&1; then
+  printf 'Error: docker is required for sandbox image builds\n' >&2
+  exit 1
+fi
+docker build \
+  -f dockerfile.sandbox \
+  --build-arg SHELL_FAMILY="${SHIMMER_SANDBOX_SHELL:-bash}" \
+  --build-arg SHELL_VERSION="${SHIMMER_SANDBOX_VERSION:-latest}" \
+  -t "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" \
+  .
+'''
+
+["sandbox:list"]
+description = "List built-in sandbox scenarios and available shells"
+depends = ["sandbox:build"]
+run = 'docker run --rm "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" --list'
+
+["sandbox:verify"]
+description = "Run --verify across all built-in sandbox scenarios"
+depends = ["sandbox:build"]
+run = '''
+#!/bin/sh
+set -eu
+IMG="${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}"
+SHELL_ARGS=""
+if test -n "${SHIMMER_SANDBOX_SHELL:-}"; then
+  SHELL_ARGS="--shell ${SHIMMER_SANDBOX_SHELL}"
+fi
+if test -n "${SHIMMER_SANDBOX_VERSION:-}"; then
+  SHELL_ARGS="${SHELL_ARGS} --version ${SHIMMER_SANDBOX_VERSION}"
+fi
+for sc in 01-quickstart 02-collisions 03-refactor-overlay 04-manifest-and-debug; do
+  printf '=== verify %s ===\n' "${sc}"
+  # shellcheck disable=SC2086 # SHELL_ARGS holds optional --shell/--version flag pairs.
+  docker run --rm "${IMG}" ${SHELL_ARGS} --verify "${sc}"
+done
+'''
+
+[sandbox]
+description = "Launch interactive sandbox (set SHIMMER_SANDBOX_DIR to mount a local repro :ro)"
+depends = ["sandbox:build"]
+run = '''
+#!/bin/sh
+set -eu
+IMG="${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}"
+if test -t 0 && test -t 1; then
+  TTY_ARGS="-it"
+else
+  TTY_ARGS=""
+fi
+if test -n "${SHIMMER_SANDBOX_DIR:-}"; then
+  # shellcheck disable=SC2086 # TTY_ARGS is either -it or empty.
+  exec docker run --rm ${TTY_ARGS} -v "${SHIMMER_SANDBOX_DIR}:/scenario:ro" "${IMG}" "$@"
+fi
+# shellcheck disable=SC2086 # TTY_ARGS is either -it or empty.
+exec docker run --rm ${TTY_ARGS} "${IMG}" "$@"
+'''
+
+["sandbox:01-quickstart"]
+description = "Run 01-quickstart sandbox walkthrough and drop into shell"
+depends = ["sandbox:build"]
+run = 'docker run --rm -it "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" --interactive 01-quickstart'
+
+["sandbox:02-collisions"]
+description = "Run 02-collisions sandbox walkthrough and drop into shell"
+depends = ["sandbox:build"]
+run = 'docker run --rm -it "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" --interactive 02-collisions'
+
+["sandbox:03-refactor-overlay"]
+description = "Run 03-refactor-overlay sandbox walkthrough and drop into shell"
+depends = ["sandbox:build"]
+run = 'docker run --rm -it "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" --interactive 03-refactor-overlay'
+
+["sandbox:04-manifest-and-debug"]
+description = "Run 04-manifest-and-debug sandbox walkthrough and drop into shell"
+depends = ["sandbox:build"]
+run = 'docker run --rm -it "${SHIMMER_SANDBOX_IMAGE:-shimmer-sandbox}" --interactive 04-manifest-and-debug'
