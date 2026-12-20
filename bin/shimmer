@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2004,SC2016
 set -eu
 
-readonly SHIMMER_VERSION='1.202612.0'
+readonly SHIMMER_VERSION='2.202612.1'
 
 # shimmer - Standalone POSIX Shim and Symlink Manager
 # Bundled by scripts/build.sh
