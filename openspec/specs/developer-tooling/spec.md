@@ -12,13 +12,13 @@ formatting with shfmt.
 
 The project SHALL define a `.mise.toml` or `mise.toml` configuration pinning
 versions for `bats-core`, `shellcheck`, `shfmt`, `markdownlint-cli2`, `getoptions`,
-`shdoc`, and `git-cliff`.
+`git-cliff`, and `yamllint`.
 
 #### Scenario: Installing development tools via mise
 
 - **WHEN** a developer executes `mise install` or activates the mise environment
 - **THEN** compatible versions of bats, shellcheck, shfmt, markdownlint-cli2,
-  getoptions, shdoc, and git-cliff are available in the local PATH
+  getoptions, git-cliff, and yamllint are available in the local PATH
 
 ### Requirement: ShellCheck Linting
 
@@ -62,16 +62,6 @@ options parsing, modes, and process locking.
 
 - **WHEN** executing unit tests for library modules
 - **THEN** tests run in isolation with temporary fixtures defined in `setup` and `teardown` routines
-
-### Requirement: API Documentation and Linting with shdoc
-
-The project SHALL maintain structured `shdoc` annotations across public functions and
-libraries, verified or generated via automated tasks.
-
-#### Scenario: Generating API documentation
-
-- **WHEN** documentation generation tasks are executed
-- **THEN** `shdoc` parses function comments and outputs markdown documentation
 
 ### Requirement: Option Parser Generation with getoptions
 
@@ -120,7 +110,7 @@ and multi-shell container verification.
 
 ### Requirement: Multi-Shell Container Matrix Verification
 
-The project SHALL provide `ci::docker` using `alganet/shell-versions:all` and static `mise` to execute Bats against POSIX shells. `Dockerfile` SHALL point to the tracked `Dockerfile.ci` with matching case. The matrix SHALL support the existing environment overrides and CLI shell filter.
+The project SHALL provide `ci::docker` using `alganet/shell-versions:all` and static `mise` with pre-cached `bats` (and `MISE_AUTO_INSTALL=0`) to execute Bats against POSIX shells. `Dockerfile` SHALL point to the tracked `dockerfile.ci` with matching case. The matrix SHALL support the existing environment overrides and CLI shell filter.
 
 #### Scenario: Running default multi-shell verification
 
@@ -134,7 +124,7 @@ The project SHALL provide `ci::docker` using `alganet/shell-versions:all` and st
 
 #### Scenario: Building container via symlinked Dockerfile
 
-- **WHEN** Docker builds via `Dockerfile` or `Dockerfile.ci` on a case-sensitive checkout
+- **WHEN** Docker builds via `Dockerfile` or `dockerfile.ci` on a case-sensitive checkout
 - **THEN** it resolves the same definition with static mise and pre-cached Bats
 
 #### Scenario: Overriding shell matching pattern via CLI argument

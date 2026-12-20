@@ -79,6 +79,45 @@ teardown() {
   [ -f "${TEST_DIR}/target/bin/unmanaged" ]
 }
 
+@test "link__remove honors sources.list by default and scopes when explicit=1" {
+  source "${REPO_ROOT}/lib/source.sh"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+  src1="${TEST_DIR}/src1"
+  src2="${TEST_DIR}/src2"
+  mkdir -p "${src1}/pkg1/bin" "${src2}/pkg2/bin"
+  touch "${src1}/pkg1/bin/tool1" "${src2}/pkg2/bin/tool2"
+  printf '[sources]\npath=%s\npath=%s\n' "${src1}" "${src2}" > "${XDG_CONFIG_HOME}/shimmer/sources.list"
+
+  link__apply "" "${TEST_DIR}/target" "bin"
+  echo "external" > "${TEST_DIR}/target/bin/keepme"
+  [ -L "${TEST_DIR}/target/bin/tool1" ]
+  [ -L "${TEST_DIR}/target/bin/tool2" ]
+
+  run link__remove "${src1}" "${TEST_DIR}/target" "bin" 1
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/tool1" ]
+  [ -L "${TEST_DIR}/target/bin/tool2" ]
+  [ -f "${TEST_DIR}/target/bin/keepme" ]
+
+  link__apply "" "${TEST_DIR}/target" "bin"
+  [ -L "${TEST_DIR}/target/bin/tool1" ]
+  run link__remove "${TEST_DIR}/unrelated" "${TEST_DIR}/target" "bin" 0
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/tool1" ]
+  [ ! -e "${TEST_DIR}/target/bin/tool2" ]
+  [ -f "${TEST_DIR}/target/bin/keepme" ]
+}
+
+@test "link__list does not glob-expand wildcard category operands" {
+  mkdir -p "${TEST_DIR}/cwd" "${TEST_DIR}/src/pkg/bin"
+  touch "${TEST_DIR}/cwd/bin" "${TEST_DIR}/src/pkg/bin/cmd"
+  cd "${TEST_DIR}/cwd"
+
+  run link__list "${TEST_DIR}/src" '*'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"packages=pkg"* ]]
+}
+
 @test "link__list emits configured sources with inline package directory names" {
   run link__list "${SANDBOX}" "bin profile.d"
   [ "$status" -eq 0 ]
@@ -191,4 +230,29 @@ EOF
   [ "$status" -eq 0 ]
   [ ! -L "${TEST_DIR}/target/profile.d/10--oldpfx--git--aliases.sh" ]
   [ -L "${TEST_DIR}/target/profile.d/80--newpfx--git--aliases.sh" ]
+}
+
+@test "_link__pad_width returns minimum width 2 and widens for 3-digit sequences" {
+  run _link__pad_width ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "2" ]
+
+  run _link__pad_width "$(printf '/src/a\t5\t-\t0\n/src/b\tinvalid\t-\t0\n')"
+  [ "$status" -eq 0 ]
+  [ "$output" = "2" ]
+
+  run _link__pad_width "$(printf '/src/a\t5\t-\t0\n/src/b\t120\t-\t0\n')"
+  [ "$status" -eq 0 ]
+  [ "$output" = "3" ]
+}
+
+@test "_link__validate_plan accepts unique destinations and rejects conflicts" {
+  run _link__validate_plan "$(printf '/tgt/bin/a\t/src1/pkg/bin/a\n/tgt/bin/b\t/src2/pkg/bin/b\n')"
+  [ "$status" -eq 0 ]
+
+  run --separate-stderr _link__validate_plan "$(printf '/tgt/bin/dup\t/src1/pkg/bin/dup\n/tgt/bin/dup\t/src2/pkg/bin/dup\n')"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"/src1/pkg/bin/dup"* ]]
+  [[ "$stderr" == *"/src2/pkg/bin/dup"* ]]
+  [[ "$stderr" == *"prefix="* ]]
 }

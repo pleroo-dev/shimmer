@@ -233,3 +233,31 @@ teardown() {
   ./bin/shimmer apply bin
   [ -L "${TEST_DIR}/first/bin/old" ]
 }
+
+@test "shimmer remove honors all sources.list roots and --source-dir scopes removal" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  src1="${TEST_DIR}/src1"
+  src2="${TEST_DIR}/src2"
+  mkdir -p "${src1}/p1/bin" "${src2}/p2/bin"
+  touch "${src1}/p1/bin/one" "${src2}/p2/bin/two"
+  ./bin/shimmer dir add "${src1}" "${src2}"
+  echo "keep" > "${TARGET_DIR}/bin/external"
+  [ -L "${TARGET_DIR}/bin/one" ]
+  [ -L "${TARGET_DIR}/bin/two" ]
+
+  run ./bin/shimmer remove --source-dir="${src1}" bin
+  [ "$status" -eq 0 ]
+  [ ! -e "${TARGET_DIR}/bin/one" ]
+  [ -L "${TARGET_DIR}/bin/two" ]
+  [ -f "${TARGET_DIR}/bin/external" ]
+
+  ./bin/shimmer apply bin
+  [ -L "${TARGET_DIR}/bin/one" ]
+
+  run ./bin/shimmer remove bin
+  [ "$status" -eq 0 ]
+  [ ! -e "${TARGET_DIR}/bin/one" ]
+  [ ! -e "${TARGET_DIR}/bin/two" ]
+  [ -f "${TARGET_DIR}/bin/external" ]
+}

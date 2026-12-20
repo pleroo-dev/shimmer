@@ -2,13 +2,14 @@
 
 # @name manifest
 # @brief Session manifest compilation and signature generation module.
-# @description Compiles a deterministic, tamper-evident session manifest (manifest.tsv)
-# and sidecar checksum file (manifest.cksum) recording file signatures.
+# @description Compiles a deterministic, tamper-evident, versioned session manifest
+# (manifest.tsv) with an embedded payload checksum recording file signatures.
 
 MANIFEST__STAT_FLAG="${SHIMMER_STAT_FLAG:-}"
 MANIFEST__STAT_FMT="${SHIMMER_STAT_FMT:-}"
 _MANIFEST__META=""
 
+# SYNC CONTRACT: Keep stat flag probing and numeric validation in sync with _shimmer_stat_meta in profile.d/load-manifest.sh.
 # @description Extracts validated <mtime>:<size> metadata for a target file into _MANIFEST__META.
 # @arg $1 string Path to target file
 # @return 0 on valid single-line numeric metadata, 1 otherwise
@@ -110,6 +111,7 @@ manifest__publish() (
   } >"${_mp_tmp}" && mv -f "${_mp_tmp}" "${_mp_file}"
 )
 
+# SYNC CONTRACT: Keep manifest v1 header verification in sync with _shimmer_capture in profile.d/load-manifest.sh.
 # @description Emits prior link and target pairs only from a verified, target-bound snapshot.
 manifest__ownership() (
   _mo_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
@@ -173,38 +175,8 @@ manifest__compile() {
         */load-manifest.sh | *--load-manifest.sh) continue ;;
       esac
 
-      _hop_tgt="$(_link__resolve_hop "${_item}" || true)"
+      link__is_owned "${_item}" "${_known_sources}" || continue
       _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"
-
-      _is_owned=0
-      if test -n "${_known_sources}"; then
-        while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-          test -n "${_s_root}" || continue
-          case "${_hop_tgt}" in
-            "${_s_root}"/*)
-              _is_owned=1
-              break
-              ;;
-          esac
-          case "${_real_tgt}" in
-            "${_s_root}"/*)
-              _is_owned=1
-              break
-              ;;
-          esac
-        done <<EOF
-${_known_sources}
-EOF
-      elif test -n "${_src_dir}"; then
-        case "${_hop_tgt}" in
-          "${_src_dir}"/*) _is_owned=1 ;;
-        esac
-        case "${_real_tgt}" in
-          "${_src_dir}"/*) _is_owned=1 ;;
-        esac
-      fi
-
-      test "${_is_owned}" -eq 1 || continue
       test -f "${_real_tgt}" || continue
 
       _rel_name="${_cat}/${_item##*/}"

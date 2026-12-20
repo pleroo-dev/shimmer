@@ -4,17 +4,18 @@ set -eu
 MANIFEST="${1:-/opt/shvr/manifest.txt}"
 LIMIT="${2:-6}"
 
-if [ ! -f "${MANIFEST}" ]; then
+if test ! -f "${MANIFEST}"; then
   printf 'Error: manifest not found at %s\n' "${MANIFEST}" >&2
   exit 1
 fi
 
 ORIG="${MANIFEST}.orig"
-if [ ! -f "${ORIG}" ]; then
+if test ! -f "${ORIG}"; then
   cp "${MANIFEST}" "${ORIG}"
 fi
 
-TMP="/tmp/manifest.curated.$$"
+TMP="$(mktemp "${TMPDIR:-/tmp}/manifest.curated.XXXXXX")"
+trap 'rm -f "${TMP}"' EXIT INT TERM HUP
 : >"${TMP}"
 
 # Extract all distinct families

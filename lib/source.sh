@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034
+# shellcheck shell=sh disable=SC2034 # SOURCE__* globals are consumed by other bundled modules and tests.
 
 # @name source
 # @brief Reads and atomically updates the package source registry.

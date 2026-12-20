@@ -173,7 +173,7 @@ main() {
 
   case "${CMD__MODE}" in
     remove)
-      link__remove "${CMD__SOURCE_DIR}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}"
+      link__remove "${CMD__SOURCE_DIR}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}" "${CMD__SOURCE_DIR_EXPLICIT}"
       manifest__compile "${CMD__TARGET_DIR}" "${CMD__SOURCE_DIR}" "${CMD__STATE_DIR}" "${CMD__MAX_CKSUM}"
       ;;
     cksum | snapshot)

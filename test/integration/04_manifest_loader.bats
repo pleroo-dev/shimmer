@@ -277,16 +277,58 @@ EOF
   [ "$status" -eq 0 ]
   [[ "$output" =~ \[[0-9]+.*s\]\ \[[0-9a-fA-F]+\]\ profile\.d/ ]]
   [[ "$output" =~ \[[0-9]+.*s\ cksum\]\ \[[0-9]+.*s\ load\]\ \[[0-9]+.*s\ total\] ]]
+}
 
-  # Also test legacy alias 'time'
-  run bash -c "
-    export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
-    export SHIMMER_DEBUG_MODE=time
-    source '${SANDBOX}/profile.d/load-manifest.sh'
-  "
+@test "unrecognized SHIMMER_DEBUG_MODE values including retired time and stutter are ignored" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  printf 'echo loaded-ok\n' > "${SANDBOX}/foo/profile.d/some.lib"
+  ./bin/shimmer apply
+
+  for bad_mode in time stutter verbose; do
+    run --separate-stderr bash -c "
+      export SHIMMER_MANIFEST_DIR='${TEST_DIR}/home/.local/state/shimmer'
+      export SHIMMER_DEBUG_MODE='${bad_mode}'
+      source '${SANDBOX}/profile.d/load-manifest.sh'
+    "
+    [ "$status" -eq 0 ]
+    [ "$output" = "loaded-ok" ]
+    [ -z "$stderr" ]
+  done
+}
+
+@test "paused debug mode proceeds on accept and tears down cleanly on cancel" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  printf 'echo paused-loaded\n' > "${SANDBOX}/foo/profile.d/some.lib"
+  ./bin/shimmer apply
+
+  run --separate-stderr bash -c '
+    export SHIMMER_MANIFEST_DIR="$1"
+    export SHIMMER_DEBUG_MODE=paused
+    printf "y\ny\ny\n" | bash -c ". \"$2\""
+  ' _ "${TEST_DIR}/home/.local/state/shimmer" "${SANDBOX}/profile.d/load-manifest.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" =~ \[[0-9]+.*s\]\ \[[0-9a-fA-F]+\]\ profile\.d/ ]]
-  [[ "$output" =~ \[[0-9]+.*s\ cksum\]\ \[[0-9]+.*s\ load\]\ \[[0-9]+.*s\ total\] ]]
+  [[ "$output" == *"paused-loaded"* ]]
+  [[ "$stderr" == *"continue paused? [Y]"* ]]
+
+  run --separate-stderr bash -c '
+    export SHIMMER_MANIFEST_DIR="$1"
+    export SHIMMER_DEBUG_MODE=paused
+    printf "n\n" | sh -c '\''
+      . "$1"
+      rc=$?
+      leaked_vars="$(set | grep "^_shimmer_" || true)"
+      leaked_fn="$(command -v _shimmer_quote_word _shimmer_teardown _shimmer_stat_meta || true)"
+      printf "RC=%s\nVARS=<%s>\nFN=<%s>\n" "$rc" "$leaked_vars" "$leaked_fn"
+    '\'' _ "$2"
+  ' _ "${TEST_DIR}/home/.local/state/shimmer" "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=1"* ]]
+  [[ "$output" == *"VARS=<>"* ]]
+  [[ "$output" == *"FN=<>"* ]]
+  [[ "$output" != *"paused-loaded"* ]]
+  [[ "$stderr" == *"continue paused? [Y]"* ]]
 }
 
 @test "sourcing load-manifest in POSIX sh directly loads profile scripts" {
@@ -469,4 +511,73 @@ EOF
   [ "$status" -eq 0 ]
   [ -z "$stderr" ]
   [ "$output" = "SUBSHELL_OK=yes" ]
+}
+
+@test "loader leaks no _shimmer_* variables or functions across all exit paths" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  printf 'echo normal-ok\n' > "${SANDBOX}/foo/profile.d/some.lib"
+  ./bin/shimmer apply
+
+  manifest_dir="${TEST_DIR}/home/.local/state/shimmer"
+  manifest="${manifest_dir}/manifest.tsv"
+  cp "${manifest}" "${TEST_DIR}/manifest.valid"
+  cp "${SANDBOX}/foo/profile.d/some.lib" "${TEST_DIR}/some.lib.valid"
+
+  check_clean_teardown='
+    . "$1"
+    rc=$?
+    leaked_vars="$(set | grep "^_shimmer_" || true)"
+    leaked_fn=""
+    for fn in \
+      _shimmer_capture _shimmer_publish _shimmer_clear_snapshot _shimmer_is_writable \
+      _shimmer_now _shimmer_diff _shimmer_stat_meta _shimmer_quote_word \
+      _shimmer_detect_invocation _shimmer_init_state _shimmer_gate_auto_update \
+      _shimmer_verify_entries _shimmer_emit_eval_entry _shimmer_source_entry \
+      _shimmer_process_queue _shimmer_emit_summary _shimmer_run _shimmer_teardown; do
+      if command -v "$fn" >/dev/null 2>&1; then
+        leaked_fn="${leaked_fn}${fn} "
+      fi
+    done
+    printf "RC=%s\nVARS=<%s>\nFN=<%s>\n" "$rc" "$leaked_vars" "$leaked_fn"
+  '
+
+  # 1. Normal completion
+  run --separate-stderr env SHIMMER_MANIFEST_DIR="${manifest_dir}" \
+    "${SHIMMER_TEST_SHELL:-sh}" -c "${check_clean_teardown}" _ "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=0"* ]]
+  [[ "$output" == *"VARS=<>"* ]]
+  [[ "$output" == *"FN=<>"* ]]
+
+  # 2. Paused mode cancellation
+  run --separate-stderr bash -c '
+    export SHIMMER_MANIFEST_DIR="$1"
+    export SHIMMER_DEBUG_MODE=paused
+    printf "n\n" | "${SHIMMER_TEST_SHELL:-sh}" -c "$2" _ "$3"
+  ' _ "${manifest_dir}" "${check_clean_teardown}" "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=1"* ]]
+  [[ "$output" == *"VARS=<>"* ]]
+  [[ "$output" == *"FN=<>"* ]]
+
+  # 3. Integrity mismatch halt
+  echo 'echo tampered' >> "${SANDBOX}/foo/profile.d/some.lib"
+  run --separate-stderr env SHIMMER_MANIFEST_DIR="${manifest_dir}" SHIMMER_INTEGRITY_MODE=halt \
+    "${SHIMMER_TEST_SHELL:-sh}" -c "${check_clean_teardown}" _ "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=1"* ]]
+  [[ "$output" == *"VARS=<>"* ]]
+  [[ "$output" == *"FN=<>"* ]]
+  cp "${TEST_DIR}/some.lib.valid" "${SANDBOX}/foo/profile.d/some.lib"
+
+  # 4. Manifest tamper halt
+  printf 'P\t/malicious\t0:0:0\tprofile.d/bad\n' >> "${manifest}"
+  run --separate-stderr env SHIMMER_MANIFEST_DIR="${manifest_dir}" \
+    "${SHIMMER_TEST_SHELL:-sh}" -c "${check_clean_teardown}" _ "${SANDBOX}/profile.d/load-manifest.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=1"* ]]
+  [[ "$output" == *"VARS=<>"* ]]
+  [[ "$output" == *"FN=<>"* ]]
+  cp "${TEST_DIR}/manifest.valid" "${manifest}"
 }

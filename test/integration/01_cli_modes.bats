@@ -154,3 +154,12 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$output" =~ "-V, --version" ]]
 }
+
+@test "shimmer list treats wildcard category literally without globbing cwd" {
+  cd "${SANDBOX}"
+  touch "${SANDBOX}/bin"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer list '*'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"packages="* ]]
+}

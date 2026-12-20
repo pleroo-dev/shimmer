@@ -37,15 +37,12 @@ BEGIN {
     post_order[p] = i
   }
 
-  has_delta = 0
-
   # Report added directories
   for (i = 1; i <= n_post; i++) {
     p = arr_post[i]
     if (p == "") continue
     if (!(p in pre_seen)) {
       print "~PATH: +" p
-      has_delta = 1
     }
   }
 
@@ -55,12 +52,10 @@ BEGIN {
     if (p == "") continue
     if (!(p in post_seen)) {
       print "~PATH: -" p
-      has_delta = 1
     }
   }
 
   # Check for reordering among mutually existing elements
-  reorder_count = 0
   for (i = 1; i <= n_post; i++) {
     p1 = arr_post[i]
     if (p1 == "" || !(p1 in pre_seen)) continue
@@ -70,7 +65,6 @@ BEGIN {
       # If p1 appears before p2 in post, but after p2 in pre:
       if (pre_order[p1] > pre_order[p2]) {
         print "~PATH: " p1 " <-> " p2
-        has_delta = 1
       }
     }
   }

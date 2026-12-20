@@ -209,3 +209,16 @@ setup() {
   [ "$output" = "shimmer 1.202612.0" ]
   [ -z "$stderr" ]
 }
+
+@test "opts__normalize sets CMD__SOURCE_DIR_EXPLICIT only for explicit source overrides" {
+  opts__normalize
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 0 ]
+
+  opts__normalize --source-dir=/tmp/explicit-src
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 1 ]
+  [ "$CMD__SOURCE_DIR" = "/tmp/explicit-src" ]
+
+  SHIMMER_SOURCE_DIR="/tmp/env-src" opts__normalize
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 1 ]
+  [ "$CMD__SOURCE_DIR" = "/tmp/env-src" ]
+}

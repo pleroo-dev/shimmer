@@ -295,10 +295,8 @@ Debug instrumentation is controlled via `SHIMMER_DEBUG_MODE`:
   telemetry record per script (`[<duration>] [<cksum>] <relative_path>`), and
   appends an overall summary line beneath the results:
   `[<cksum_dur> cksum] [<load_dur> load] [<total_dur> total]`.
-  (Legacy alias `time` accepted).
 - **`paused`**: Outputs telemetry and interactively pauses between each script:
   prompts `continue paused? [Y]` on `stderr`, proceeding on Enter or `Y`/`y`.
-  (Legacy alias `stutter` accepted).
 
 ## Usage Examples
 
