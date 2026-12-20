@@ -16,6 +16,10 @@ Options:
   --since-ref <ref>  Override git ref base for breaking-change detection
   --breaking         Force increment of <CONTRACT>
   --bare             Omit leading "v" prefix from output
+  --release-info <ref>
+                     Require full history at <ref> and print the base and next
+                     tags on separate lines (base is "none" if untagged).
+                     Cannot be combined with --last-tag, --since-ref, or --bare.
   -h, --help         Display this help message and exit
 EOF
 }
@@ -48,13 +52,22 @@ has_breaking_commits() {
   command -v git >/dev/null 2>&1 || return 1
   git rev-parse -q --verify "${_since}^{commit}" >/dev/null 2>&1 || return 1
 
-  if git log --format=%s "${_since}..HEAD" | grep -Eq '^[a-zA-Z0-9_-]+(\([^)]*\))?!:'; then
+  if ! _subjects="$(git log --format=%s "${_since}..${HISTORY_TIP}" --)"; then
+    test "${RELEASE_INFO}" -eq 0 && return 1
+    exit 1
+  fi
+  if printf '%s\n' "${_subjects}" | grep -Eq '^[a-zA-Z0-9_-]+(\([^)]*\))?!:'; then
     return 0
   fi
-  if git log --format=%b "${_since}..HEAD" | grep -Eq '^BREAKING[ -]CHANGE:'; then
-    return 0
+  if ! _bodies="$(git log --format=%b "${_since}..${HISTORY_TIP}" --)"; then
+    test "${RELEASE_INFO}" -eq 0 && return 1
+    exit 1
   fi
-  return 1
+  printf '%s\n' "${_bodies}" | grep -Eq '^BREAKING[ -]CHANGE:'
+}
+
+list_release_tags() {
+  git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname
 }
 
 LAST_TAG=""
@@ -64,6 +77,8 @@ SINCE_REF=""
 SINCE_REF_SET=0
 BREAKING=0
 BARE=0
+RELEASE_INFO=0
+HISTORY_TIP=HEAD
 
 while test $# -gt 0; do
   case "$1" in
@@ -110,6 +125,15 @@ while test $# -gt 0; do
     --bare)
       BARE=1
       ;;
+    --release-info)
+      test $# -ge 2 && test -n "$2" || {
+        printf 'Error: --release-info requires a mainline ref\n' >&2
+        exit 2
+      }
+      shift
+      HISTORY_TIP="$1"
+      RELEASE_INFO=1
+      ;;
     -h | --help)
       usage
       exit 0
@@ -132,11 +156,33 @@ if ! is_valid_ym "${TARGET_YM}"; then
   exit 1
 fi
 
-if test "${LAST_TAG_SET}" -eq 0 && command -v git >/dev/null 2>&1; then
-  LAST_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname 2>/dev/null | head -n 1 || true)"
+if test "${RELEASE_INFO}" -eq 1; then
+  if test "${LAST_TAG_SET}${SINCE_REF_SET}${BARE}" != 000; then
+    printf 'Error: --release-info cannot be combined with --last-tag, --since-ref, or --bare\n' >&2
+    exit 2
+  fi
+  if ! HISTORY_TIP="$(git rev-parse --verify --end-of-options "${HISTORY_TIP}^{commit}")"; then
+    printf 'Error: mainline ref is unavailable; fetch main and supply a valid ref.\n' >&2
+    exit 1
+  fi
+  if test "$(git rev-parse --is-shallow-repository)" != false; then
+    printf 'Error: release history is incomplete; unshallow the checkout and fetch tags.\n' >&2
+    exit 1
+  fi
+  TAGS="$(list_release_tags)"
+  LAST_TAG="$(printf '%s\n' "${TAGS}" | head -n 1)"
+  if test -n "${LAST_TAG}"; then
+    SINCE_REF="refs/tags/${LAST_TAG}"
+    if ! git merge-base --is-ancestor "${SINCE_REF}" "${HISTORY_TIP}"; then
+      printf 'Error: release tag %s is not in the supplied mainline history; refresh main and tags.\n' "${LAST_TAG}" >&2
+      exit 1
+    fi
+  fi
+elif test "${LAST_TAG_SET}" -eq 0 && command -v git >/dev/null 2>&1; then
+  LAST_TAG="$(list_release_tags 2>/dev/null | head -n 1 || true)"
 fi
 
-if test "${SINCE_REF_SET}" -eq 0 && test -n "${LAST_TAG}"; then
+if test "${RELEASE_INFO}" -eq 0 && test "${SINCE_REF_SET}" -eq 0 && test -n "${LAST_TAG}"; then
   SINCE_REF="${LAST_TAG}"
 fi
 
@@ -200,6 +246,9 @@ else
   fi
 fi
 
+if test "${RELEASE_INFO}" -eq 1; then
+  printf '%s\n' "${LAST_TAG:-none}"
+fi
 if test "${BARE}" -eq 1; then
   printf '%s.%s.%s\n' "${NEXT_CONTRACT}" "${NEXT_YM}" "${NEXT_SEQ}"
 else

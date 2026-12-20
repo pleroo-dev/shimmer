@@ -128,3 +128,19 @@ deterministically into `bin/shimmer` by `scripts/build.sh`.
 - **Local preview helpers**: Run `mise run release:version` (via
   `scripts/next-version.sh`) to compute the next tag and
   `mise run release:changelog` to preview unreleased `CHANGELOG.md` entries.
+
+### Check a prepared release locally
+
+On a checkout of the prepared release, refresh the mainline and tags in a full
+clone. Substitute the actual Release PR title in the command below:
+
+```sh
+git fetch --tags origin main
+mise run release:check -- --mainline FETCH_HEAD --title 'chore(release): v2.202612.0'
+```
+
+Pass `--breaking` only if release preparation used the manual breaking override.
+The check uses the current UTC month, validates the working tree, and does not
+bump, stage, or tag anything. If you are committing a release correction, stage
+the checked files together with `git add VERSION bin/shimmer CHANGELOG.md`.
+For an ordinary change, leave the version bump to the automated Release PR.

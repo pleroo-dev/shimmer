@@ -57,8 +57,12 @@ if test "${_valid_version}" -ne 1; then
   exit 1
 fi
 
-mkdir -p "${OUTPUT_DIR}"
-TMP_BIN="$(mktemp "${OUTPUT_DIR}/.shimmer.tmp.XXXXXX")"
+if test "${1:-}" = --check; then
+  TMP_BIN="$(mktemp "${TMPDIR:-/tmp}/shimmer-check.XXXXXX")"
+else
+  mkdir -p "${OUTPUT_DIR}"
+  TMP_BIN="$(mktemp "${OUTPUT_DIR}/.shimmer.tmp.XXXXXX")"
+fi
 trap 'rm -f "${TMP_BIN}"' EXIT INT TERM HUP
 
 cat <<HEADER_EOF >"${TMP_BIN}"

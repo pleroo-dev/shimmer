@@ -71,6 +71,7 @@ jobs:
           git-cliff --unreleased --tag "${next_tag}" --prepend CHANGELOG.md
           mise run ci
           printf 'tag=%s\n' "${next_tag}" >> "${GITHUB_OUTPUT}"
+          printf 'breaking=%s\n' "${FORCE_BREAKING}" >> "${GITHUB_OUTPUT}"
 
       - name: Open or update Release PR
         if: steps.check.outputs.releasable == 'true'
@@ -82,6 +83,7 @@ jobs:
           title: "chore(release): ${{ steps.prep.outputs.tag }}"
           labels: release
           body: |
+            <!-- shimmer-release-breaking: ${{ steps.prep.outputs.breaking }} -->
             Automated Release PR for `${{ steps.prep.outputs.tag }}`.
 
             Review the drafted `CHANGELOG.md` entry and contract version bump before merging.
