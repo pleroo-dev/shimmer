@@ -1,0 +1,16 @@
+---
+
+extends: default
+
+rules:
+  comments:
+    min-spaces-from-content: 1  # accept a single space before `#`
+
+  line-length:
+    max: 125
+
+  truthy:
+    level: warning
+    check-keys: false
+
+...

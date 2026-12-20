@@ -125,3 +125,32 @@ teardown() {
   [ "$status" -eq 0 ]
   [ "$output" = "$(./bin/shimmer list)" ]
 }
+
+@test "--version and -V print embedded VERSION without touching target or state" {
+  cd "${SANDBOX}"
+  expected_version="shimmer $(cat "${REPO_ROOT}/VERSION")"
+  export TARGET_DIR="${TEST_DIR}/nonexistent-target"
+  export XDG_STATE_HOME="${TEST_DIR}/nonexistent-state"
+
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "${expected_version}" ]
+  [ -z "$stderr" ]
+  [ ! -e "${TARGET_DIR}" ]
+  [ ! -e "${XDG_STATE_HOME}" ]
+
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer -V
+  [ "$status" -eq 0 ]
+  [ "$output" = "${expected_version}" ]
+  [ -z "$stderr" ]
+  [ ! -e "${TARGET_DIR}" ]
+  [ ! -e "${XDG_STATE_HOME}" ]
+}
+
+@test "--help documents -V, --version option" {
+  cd "${SANDBOX}"
+
+  run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer --help
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ "-V, --version" ]]
+}

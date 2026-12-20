@@ -109,6 +109,12 @@ shimmer [OPTIONS] [CATEGORIES...]
 | `-a, --as=<name>` | Auto | Overlay namespace identity for `refactor` mode. |
 | `-b, --bin=<files>` | None | Binary files or directories to link into overlay `bin/`. |
 | `-p, --profile=<files>` | None | Profile scripts or directories to link into overlay `profile.d/`. |
+| `-V, --version` | Bundled | Display `shimmer` release version (`VERSION`) and exit. |
+| `-h, --help` | — | Display usage documentation and exit. |
+
+Release versions follow SemVer 2.0-compatible Contract+CalVer
+(`v<CONTRACT>.<YYYYMM>.<N>`), tracked in `VERSION`, embedded deterministically
+into `bin/shimmer`, and summarized in [CHANGELOG.md](CHANGELOG.md).
 
 ### Source Refactor Overlays
 

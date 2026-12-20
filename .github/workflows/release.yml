@@ -1,0 +1,143 @@
+---
+
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Release workflow stage to run
+        type: choice
+        options:
+          - prepare
+          - publish
+        default: prepare
+      breaking:
+        description: Force a breaking contract version bump
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  prepare-release-pr:
+    if: >-
+      (github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'chore(release): ')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'prepare')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install: true
+
+      - name: Check for releasable changes
+        id: check
+        env:
+          FORCE_BREAKING: ${{ inputs.breaking || false }}
+        run: |
+          notes="$(git-cliff --unreleased --strip header)"
+          if test "${FORCE_BREAKING}" = "true" || printf '%s\n' "${notes}" | grep -q '^- '; then
+            printf 'releasable=true\n' >> "${GITHUB_OUTPUT}"
+          else
+            printf 'No releasable Conventional Commit changes found; skipping Release PR.\n'
+            printf 'releasable=false\n' >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Prepare version, bundle, and changelog
+        if: steps.check.outputs.releasable == 'true'
+        id: prep
+        env:
+          FORCE_BREAKING: ${{ inputs.breaking || false }}
+        run: |
+          if test "${FORCE_BREAKING}" = "true"; then
+            next_tag="$(scripts/next-version.sh --breaking)"
+          else
+            next_tag="$(scripts/next-version.sh)"
+          fi
+          next_ver="${next_tag#v}"
+          printf '%s\n' "${next_ver}" > VERSION
+          mise run build
+          git-cliff --unreleased --tag "${next_tag}" --prepend CHANGELOG.md
+          mise run ci
+          printf 'tag=%s\n' "${next_tag}" >> "${GITHUB_OUTPUT}"
+
+      - name: Open or update Release PR
+        if: steps.check.outputs.releasable == 'true'
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          branch: release/next
+          commit-message: "chore(release): ${{ steps.prep.outputs.tag }}"
+          title: "chore(release): ${{ steps.prep.outputs.tag }}"
+          labels: release
+          body: |
+            Automated Release PR for `${{ steps.prep.outputs.tag }}`.
+
+            Review the drafted `CHANGELOG.md` entry and contract version bump before merging.
+            Merging this PR runs `mise run ci:all, creates annotated tag `${{ steps.prep.outputs.tag }}`,
+            and publishes the GitHub Release with `bin/shimmer`, `profile.d/load-manifest.sh`, and `SHA256SUMS`.
+
+  publish-release:
+    if: >-
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release): v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'publish')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install: true
+
+      - name: Check target tag existence
+        id: tag
+        run: |
+          IFS= read -r ver < VERSION
+          tag="v${ver}"
+          printf 'tag=%s\n' "${tag}" >> "${GITHUB_OUTPUT}"
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null 2>&1; then
+            printf 'Tag %s already exists; skipping publication.\n' "${tag}"
+            printf 'exists=true\n' >> "${GITHUB_OUTPUT}"
+          else
+            printf 'exists=false\n' >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Run full multi-shell CI gate
+        if: steps.tag.outputs.exists == 'false'
+        run: mise run ci:all
+
+      - name: Tag and publish GitHub Release
+        if: steps.tag.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}"
+          git push origin "${RELEASE_TAG}"
+          git-cliff --latest --strip header > release-notes.md
+          sha256sum bin/shimmer profile.d/load-manifest.sh > SHA256SUMS
+          gh release create "${RELEASE_TAG}" \
+            --title "${RELEASE_TAG}" \
+            --notes-file release-notes.md \
+            bin/shimmer \
+            profile.d/load-manifest.sh \
+            SHA256SUMS
+
+...

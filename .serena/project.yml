@@ -1,3 +1,5 @@
+---
+
 # the name by which the project can be referenced within Serena/when chatting with the LLM.
 project_name: "shimmer"
 
@@ -40,7 +42,7 @@ project_name: "shimmer"
 # The first language server is the default language and the respective language server will be used as a fallback.
 # Note that when using the JetBrains backend, language servers are not used and this list is correspondingly ignored.
 language_servers:
-- bash
+  - bash
 
 # the encoding used by text files in the project
 # For a list of possible encodings, see https://docs.python.org/3.11/library/codecs.html#standard-encodings
@@ -118,9 +120,9 @@ ls_additional_workspace_folders: []
 #     - "**/obj/**"
 # Note: global ignored_paths from serena_config.yml are also applied additively.
 ignored_paths:
-- ".ryl_cache/**"
-- ".agents/**"
-- "bin/shimmer"
+  - ".ryl_cache/**"
+  - ".agents/**"
+  - "bin/shimmer"
 
 # whether the project is in read-only mode
 # If set to true, all editing tools will be disabled and attempts to use them will result in an error
@@ -170,7 +172,13 @@ added_modes:
 
 # initial prompt for the project. It will always be given to the LLM upon activating the project
 # (contrary to the memories, which are loaded on demand).
-initial_prompt: "Shimmer is a strict POSIX sh shim/symlink and startup-manifest manager. Edit modular sources under lib/*.sh and profile.d/load-manifest.sh, then rebuild the standalone bundled executable bin/shimmer via `mise run build` (do not hand-edit bin/shimmer). Validate all changes with `mise run ci` (shellcheck -s sh, shfmt -ln posix -i 2 -ci, markdownlint-cli2, bats, and openspec validate)."
+initial_prompt: |
+  Shimmer is a strict POSIX sh shim/symlink and startup-manifest manager. Edit
+  modular sources under lib/*.sh and profile.d/load-manifest.sh, then rebuild
+  the standalone bundled executable bin/shimmer via `mise run build` (do not
+  hand-edit bin/shimmer). Validate all changes with `mise run ci` (shellcheck
+  -s sh, shfmt -ln posix -i 2 -ci, markdownlint-cli2, bats, and openspec
+  validate)."
 
 # time budget (seconds) per tool call for the retrieval of additional symbol information
 # such as docstrings or parameter information.
@@ -189,3 +197,5 @@ read_only_memory_patterns: []
 # Extends the list from the global configuration, merging the two lists.
 # Example: ["_archive/.*", "_episodes/.*"]
 ignored_memory_patterns: []
+
+...

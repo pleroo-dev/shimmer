@@ -16,6 +16,7 @@ All developer tooling is pinned and managed automatically by `mise`:
 - **`shellcheck`**: Shell script static analysis for POSIX compliance.
 - **`shfmt`**: POSIX shell formatting.
 - **`markdownlint-cli2`**: Markdown documentation linting.
+- **`git-cliff`**: Automated changelog generation from Conventional Commits.
 
 ### Installing Tools
 
@@ -101,3 +102,30 @@ Before submitting your pull request, ensure:
 - All markdown files pass linting (`mise run lint:md`).
 - Existing main specs pass strict validation
   (`openspec validate --specs --strict`).
+- Pull request titles targeting `main` follow Conventional Commits syntax
+  (`<type>[optional (scope)][!]: <description>`).
+
+## Versioning & Release Process
+
+`shimmer` uses SemVer 2.0-compatible Contract+CalVer tags formatted as
+`v<CONTRACT>.<YYYYMM>.<N>` (for example `v1.202612.0` -> `v1.202612.1` ->
+`v1.202701.0`, bumping `<CONTRACT>` to `v2.<YYYYMM>.0` on breaking contract
+changes). The tracked `VERSION` file holds the bare version embedded
+deterministically into `bin/shimmer` by `scripts/build.sh`.
+
+- **Branch & PR hygiene**: Fast `WIP` checkpoint commits are welcome on
+  feature branches. PRs targeting `main` are squash-merged with Conventional
+  Commit titles (enforced in CI) so `main` stays a clean release stream.
+  Use `!:` in the header or a `BREAKING CHANGE:` footer to signal a contract
+  bump.
+- **Automated Release PRs**: On merges to `main`, `.github/workflows/release.yml`
+  opens or updates a `release/next` PR updating `VERSION`, rebuilding
+  `bin/shimmer`, and prepending draft notes to `CHANGELOG.md` via `git-cliff`.
+  Standard CI validates the Release PR before merge.
+- **Gated publication**: Merging the Release PR runs `mise run ci:all` (including
+  the Docker multi-shell matrix), creates the annotated git tag, and publishes
+  the GitHub Release with `bin/shimmer`, `profile.d/load-manifest.sh`, and
+  `SHA256SUMS`.
+- **Local preview helpers**: Run `mise run release:version` (via
+  `scripts/next-version.sh`) to compute the next tag and
+  `mise run release:changelog` to preview unreleased `CHANGELOG.md` entries.

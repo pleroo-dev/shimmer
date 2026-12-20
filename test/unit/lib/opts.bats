@@ -180,6 +180,32 @@ setup() {
   run --separate-stderr opts__show_help
   [ "$status" -eq 0 ]
   [[ "$output" =~ "Usage: shimmer" ]]
+  [[ "$output" =~ "-V, --version" ]]
   [[ "$output" =~ "Session Integrity Modes" ]]
   [[ "$output" =~ "Startup Debugging & Profiling" ]]
+}
+
+@test "opts__show_version prints dev fallback or SHIMMER_VERSION" {
+  unset SHIMMER_VERSION
+  run --separate-stderr opts__show_version
+  [ "$status" -eq 0 ]
+  [ "$output" = "shimmer dev" ]
+  [ -z "$stderr" ]
+
+  SHIMMER_VERSION="1.202612.0" run --separate-stderr opts__show_version
+  [ "$status" -eq 0 ]
+  [ "$output" = "shimmer 1.202612.0" ]
+  [ -z "$stderr" ]
+}
+
+@test "opts__normalize handles --version and -V flags" {
+  SHIMMER_VERSION="1.202612.0" run --separate-stderr opts__normalize --version
+  [ "$status" -eq 0 ]
+  [ "$output" = "shimmer 1.202612.0" ]
+  [ -z "$stderr" ]
+
+  SHIMMER_VERSION="1.202612.0" run --separate-stderr opts__normalize -V
+  [ "$status" -eq 0 ]
+  [ "$output" = "shimmer 1.202612.0" ]
+  [ -z "$stderr" ]
 }

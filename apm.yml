@@ -1,3 +1,4 @@
+---
 
 author: Mark Stafford
 dependencies:
@@ -15,3 +16,5 @@ targets:
   - antigravity
   - copilot
 version: 1.0.0
+
+...

@@ -5,15 +5,16 @@ SHIMMER_DOCKER_IMAGE = "shimmer-test"
 [tools]
 apm = "1"
 bats = "1"
+git-cliff = "2"
 gum = "2"
 npm = "11"
 shellcheck = "0"
 shfmt = "3"
 markdownlint-cli2 = "0"
-"npm:openspec" = "2"
+"npm:@fission-ai/openspec" = "2"
 "aqua:ko1nksm/getoptions" = "3"
 "aqua:ko1nksm/getoptions/gengetoptions" = "3"
-# "pypi:calver" = "2025.10.20"
+"pypi:yamllint" = "1"
 
 [tasks.build]
 description = "Build standalone shimmer executable"
@@ -46,8 +47,16 @@ fi
 '''
 
 [tasks.lint]
-description = "Lint shell scripts with ShellCheck"
-run = "shellcheck -s sh bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
+description = "Lint shell scripts and YAML content"
+run = '''
+find . \
+  \( -name '*.yml' -o -name '*.yaml' \) \
+  -not -path './openspec/*' \
+  -not -path ./.markdownlint-cli2.yaml \
+  -not -path ./apm.lock.yaml \
+  -exec yamllint {} +
+shellcheck -s sh bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh
+'''
 
 [tasks.fmt]
 description = "Format shell scripts with shfmt"
@@ -59,7 +68,15 @@ run = "shfmt -ln posix -i 2 -ci -d profile.d/load-manifest.sh lib/*.sh scripts/*
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
-run = "markdownlint-cli2 README.md CONTRIBUTING.md '.github/**/*.md' 'openspec/**/*.md'"
+run = "markdownlint-cli2 README.md CONTRIBUTING.md CHANGELOG.md '.github/**/*.md' 'openspec/**/*.md'"
+
+[tasks."release:version"]
+description = "Compute next Contract+CalVer release tag"
+run = "scripts/next-version.sh"
+
+[tasks."release:changelog"]
+description = "Preview unreleased changelog entries with git-cliff"
+run = "git-cliff --unreleased --strip header"
 
 [tasks.ci]
 description = "Run full continuous integration verification suite"

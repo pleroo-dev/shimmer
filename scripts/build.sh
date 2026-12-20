@@ -10,17 +10,63 @@ case "${1:-}" in
 esac
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
+VERSION_FILE="${REPO_ROOT}/VERSION"
 OUTPUT_DIR="${REPO_ROOT}/bin"
 OUTPUT_BIN="${OUTPUT_DIR}/shimmer"
+
+if ! test -f "${VERSION_FILE}"; then
+  printf 'Error: VERSION file not found at %s\n' "${VERSION_FILE}" >&2
+  exit 1
+fi
+
+if test "$(wc -l <"${VERSION_FILE}" | tr -d '[:space:]')" -gt 1; then
+  printf 'Error: VERSION must be a single line (<CONTRACT>.<YYYYMM>.<N>)\n' >&2
+  exit 1
+fi
+
+IFS= read -r SHIMMER_VERSION <"${VERSION_FILE}" || test -n "${SHIMMER_VERSION:-}"
+
+_valid_version=1
+case "${SHIMMER_VERSION}" in
+  *.*.*)
+    _ver_contract="${SHIMMER_VERSION%%.*}"
+    _ver_rest="${SHIMMER_VERSION#*.}"
+    _ver_ym="${_ver_rest%%.*}"
+    _ver_seq="${_ver_rest#*.}"
+    case "${_ver_seq}" in
+      *.*) _valid_version=0 ;;
+    esac
+    case "${_ver_contract}" in
+      "" | *[!0-9]* | 0[0-9]*) _valid_version=0 ;;
+    esac
+    case "${_ver_ym}" in
+      [0-9][0-9][0-9][0-9]0[1-9] | [0-9][0-9][0-9][0-9]1[0-2]) ;;
+      *) _valid_version=0 ;;
+    esac
+    case "${_ver_seq}" in
+      "" | *[!0-9]* | 0[0-9]*) _valid_version=0 ;;
+    esac
+    ;;
+  *)
+    _valid_version=0
+    ;;
+esac
+
+if test "${_valid_version}" -ne 1; then
+  printf 'Error: invalid VERSION "%s" (expected <CONTRACT>.<YYYYMM>.<N>)\n' "${SHIMMER_VERSION}" >&2
+  exit 1
+fi
 
 mkdir -p "${OUTPUT_DIR}"
 TMP_BIN="$(mktemp "${OUTPUT_DIR}/.shimmer.tmp.XXXXXX")"
 trap 'rm -f "${TMP_BIN}"' EXIT INT TERM HUP
 
-cat <<'HEADER_EOF' >"${TMP_BIN}"
+cat <<HEADER_EOF >"${TMP_BIN}"
 #!/usr/bin/env sh
 # shellcheck disable=SC2034,SC2004
 set -eu
+
+readonly SHIMMER_VERSION='${SHIMMER_VERSION}'
 
 # shimmer - Standalone POSIX Shim and Symlink Manager
 # Bundled by scripts/build.sh
