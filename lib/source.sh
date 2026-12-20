@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034
+# shellcheck shell=sh disable=SC2034 # SOURCE__* globals are consumed by other bundled modules and tests.
 
 # @name source
 # @brief Reads and atomically updates the package source registry.
@@ -171,7 +171,8 @@ _source__queue_entry() {
   if test -n "${_sa_seq}"; then
     case "${_sa_seq}" in
       *[!0-9]*)
-        log__err "Invalid source sequence: ${_sa_seq}"; return 1
+        log__err "Invalid source sequence: ${_sa_seq}"
+        return 1
         ;;
     esac
   fi
@@ -229,7 +230,8 @@ EOF
         case "${_sa_operand}" in
           path=* | p=*) _sa_path="${_sa_operand#*=}" ;;
           *=*)
-            log__err "Unknown attribute: ${_sa_operand}"; return 1
+            log__err "Unknown attribute: ${_sa_operand}"
+            return 1
             ;;
           *) _sa_path="${_sa_operand}" ;;
         esac

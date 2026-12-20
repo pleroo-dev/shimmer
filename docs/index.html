@@ -217,6 +217,17 @@
           font-weight: var(--shm-font-weight-bold);
         }
 
+        .c-shm-version {
+          font-family: var(--shm-font-family-code);
+          font-size: var(--shm-font-size-xs);
+          padding: 0.15rem 0.5rem;
+          border-radius: 999px;
+          border: 1px solid var(--shm-color-border-default);
+          background-color: var(--shm-color-bg-subtle);
+          color: var(--shm-color-text-muted);
+          font-weight: var(--shm-font-weight-medium);
+        }
+
         .c-shm-header__nav {
           display: flex;
           align-items: center;
@@ -492,6 +503,7 @@
       <div class="c-shm-header__inner">
         <a class="c-shm-header__brand" href="#hero">
           <span>Shimmer</span>
+          <span class="c-shm-version"><!-- SHIMMER_VERSION -->dev<!-- /SHIMMER_VERSION --></span>
         </a>
         <nav aria-label="Documentation Categories">
           <ul class="c-shm-header__nav">
@@ -519,7 +531,7 @@
           </p>
           <div class="c-shm-hero__actions">
             <a class="c-shm-button c-shm-button--primary" href="#tutorial">Start Tutorial</a>
-            <a class="c-shm-button c-shm-button--secondary" href="https://github.com/mcstafford-git/shimmer">GitHub Repository</a>
+            <a class="c-shm-button c-shm-button--secondary" href="https://github.com/pleroo-dev/shimmer">GitHub Repository</a>
           </div>
 
           <!-- Diataxis Overview Navigation -->
@@ -609,6 +621,28 @@
                 </p>
               </div>
             </div>
+
+            <div class="c-shm-step">
+              <div class="c-shm-step__number">3</div>
+              <div class="c-shm-step__content">
+                <h3>Try the Interactive Multi-Shell Sandbox</h3>
+                <p>
+                  Run built-in walkthroughs or reproduce issues against the latest
+                  <code>bash</code>, <code>dash</code>, <code>ksh</code>, and <code>zsh</code>
+                  releases inside an ephemeral container:
+                </p>
+                <pre><code># Build once (or pass SHELL_FAMILY=dash|ksh|zsh)
+docker build -f dockerfile.sandbox --build-arg SHELL_FAMILY=bash --build-arg SHELL_VERSION=latest -t shimmer-sandbox .
+
+# Run a walkthrough and inspect the resulting links interactively
+mise run sandbox:01-quickstart
+# Or directly with Docker (override shell without rebuilding):
+docker run --rm -it shimmer-sandbox --shell zsh --interactive 01-quickstart
+
+# Reproduce a bug from a read-only local directory (sources/, target/, config/, run.sh)
+docker run --rm -v "$PWD/my-repro:/scenario:ro" shimmer-sandbox --shell dash --verify</code></pre>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -646,15 +680,18 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
           </article>
 
           <article class="c-shm-card">
-            <h3 class="c-shm-card__title">How to Speed Up Shell Startup with the Manifest Loader</h3>
+            <h3 class="c-shm-card__title">How to Speed Up Shell Startup with <code>profile-load</code></h3>
             <p>
-              Rather than having your shell loop through directory globbing on every new terminal tab, compile an index and source the self-hosted loader in <code>~/.bashrc</code> or <code>~/.zshrc</code>:
+              Rather than having your shell loop through directory globbing on every new terminal tab, compile an index and evaluate <code>shimmer profile-load</code> in <code>~/.bashrc</code> or <code>~/.zshrc</code>:
             </p>
-            <pre><code># In ~/.bashrc or ~/.zshrc:
-. "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+            <pre><code># Bash 4+, Zsh, ksh93:
+. &lt;("${HOME}/.local/bin/shimmer" profile-load)
+
+# POSIX sh, dash, mksh, yash, macOS Bash 3.2:
+eval "$("${HOME}/.local/bin/shimmer" profile-load)"</code></pre>
             <div class="c-shm-callout">
-              <div class="c-shm-callout__title">Evaluation Stream Alternative</div>
-              <p>For subshells or non-interactive scripting: <code>eval "$("${HOME}/.local/profile.d/shimmer--load-manifest.sh")"</code></p>
+              <div class="c-shm-callout__title">Filtered Debugging</div>
+              <p>Scope verification and loading to matching profile basenames: <code>. &lt;(shimmer profile-load 00 '*alias*')</code>. Quote wildcard filters so your shell passes them verbatim.</p>
             </div>
           </article>
 
@@ -663,12 +700,12 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
             <p>
               Measure exact load durations for every individual profile script with microsecond-level telemetry:
             </p>
-            <pre><code>SHIMMER_DEBUG_MODE=timed . "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+            <pre><code>SHIMMER_DEBUG_MODE=timed . &lt;("${HOME}/.local/bin/shimmer" profile-load)</code></pre>
             <p>
               To inspect <code>$PATH</code> modifications before and after each script runs, attach the delta hook:
             </p>
             <pre><code>export SHIMMER_PROFILE_POST_COMMAND="${HOME}/.local/lib/shimmer/debug/path-delta.sh"
-. "${HOME}/.local/profile.d/shimmer--load-manifest.sh"</code></pre>
+. &lt;("${HOME}/.local/bin/shimmer" profile-load)</code></pre>
           </article>
         </section>
 
@@ -696,7 +733,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
                 <tr>
                   <td><code>--mode=&lt;mode&gt;</code></td>
                   <td><code>apply</code></td>
-                  <td>Operation mode: <code>apply</code>, <code>remove</code>, <code>cksum</code>, <code>list</code>, <code>refactor</code>, or <code>dir</code>.</td>
+                  <td>Operation mode: <code>apply</code>, <code>remove</code>, <code>cksum</code>, <code>list</code>, <code>profile-load</code>, <code>refactor</code>, or <code>dir</code>.</td>
                 </tr>
                 <tr>
                   <td><code>--target-dir=&lt;path&gt;</code></td>
@@ -749,7 +786,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
                 <tr>
                   <td><code>SHIMMER_INTEGRITY_MODE</code></td>
                   <td><code>warn</code></td>
-                  <td>Manifest integrity policy: <code>halt</code>, <code>skip</code>, <code>warn</code>, or <code>auto-update</code>.</td>
+                  <td>Manifest integrity policy: <code>halt</code>, <code>skip</code>, or <code>warn</code> (default). Retired <code>auto-update</code> warns and degrades to <code>warn</code>.</td>
                 </tr>
                 <tr>
                   <td><code>SHIMMER_DEBUG_MODE</code></td>
@@ -792,7 +829,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
               <li><strong>Unique Binaries</strong>: Installed with bare names (e.g., <code>bin/tool</code>) unless the package source has an explicit prefix.</li>
               <li><strong>Colliding Binaries</strong>: When duplicate command names appear across packages, Shimmer converts <em>all</em> instances to package-prefixed links (<code>pkg1--tool</code> and <code>pkg2--tool</code>) and emits a warning to <code>stderr</code>.</li>
               <li><strong>External Files</strong>: Shimmer preserves external files and symlinks, uses a namespaced fallback if available, and stops before changing links if final names still conflict.</li>
-              <li><strong>Profile Scripts</strong>: Link names include the source sequence and prefix (e.g., <code>50--demo--pkg--script.sh</code>). Root-level scripts omit the package name, and the loader keeps its fixed name, <code>shimmer--load-manifest.sh</code>.</li>
+              <li><strong>Profile Scripts</strong>: Link names include the source sequence and prefix (e.g., <code>50--demo--pkg--script.sh</code>). Root-level scripts omit the package name.</li>
             </ul>
           </article>
 
@@ -802,17 +839,10 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
               Shimmer records modification time and size in <code>manifest.tsv</code>, plus a non-cryptographic <code>cksum</code> for files at or below the configured threshold (1 MiB by default). Files above the threshold record only modification time and size.
             </p>
             <p>
-              At startup, the loader recomputes every recorded content checksum, even if modification time and size are unchanged. Profiles that are missing are never sourced.
+              <code>shimmer profile-load</code> reads <code>manifest.tsv</code> lock-free and strictly read-only, recomputing every recorded content checksum even if modification time and size are unchanged. Missing profiles are never emitted or sourced.
             </p>
             <p>
-              New versions publish <code>manifest.tsv</code> with an embedded checksum. Upgrade the loader before publishing the first new snapshot. The new loader still reads legacy <code>manifest.tsv</code> and <code>manifest.cksum</code> pairs. Restore or regenerate a legacy pair before switching back to an older loader.
-            </p>
-          </article>
-
-          <article class="c-shm-card">
-            <h3 class="c-shm-card__title">When Auto-Update Is Allowed</h3>
-            <p>
-              <code>auto-update</code> requires an interactive shell with terminal input and output, or an explicit <code>SHIMMER_CI=1</code> opt-in. Otherwise it falls back to <code>warn</code>. The CI flag permits non-interactive updates; it does not authenticate the runner. The selected manifest and directory must still be writable, as must the sidecar when migrating a legacy pair.
+              In v2, <code>manifest.tsv</code> MUST use the embedded-checksum <code>#shimmer-manifest-v1</code> format; legacy <code>manifest.cksum</code> sidecar pairs are rejected (regenerate once with <code>shimmer cksum</code>). Update signatures explicitly with <code>shimmer cksum</code> or <code>shimmer apply</code>; <code>auto-update</code> is retired and degrades to <code>warn</code>.
             </p>
           </article>
         </section>
@@ -820,7 +850,7 @@ shimmer dir add ~/dev/personal-tools sequence=50 prefix=personal</code></pre>
     </main>
 
     <footer class="c-shm-footer">
-      <p>Shimmer — POSIX Shim and Symlink Manager. Documentation structured following Diataxis.</p>
+      <p>Shimmer <!-- SHIMMER_VERSION -->dev<!-- /SHIMMER_VERSION --> — POSIX Shim and Symlink Manager. Documentation structured following Diataxis.</p>
     </footer>
 
     <script>

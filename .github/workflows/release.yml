@@ -85,8 +85,8 @@ jobs:
             Automated Release PR for `${{ steps.prep.outputs.tag }}`.
 
             Review the drafted `CHANGELOG.md` entry and contract version bump before merging.
-            Merging this PR runs `mise run ci:all, creates annotated tag `${{ steps.prep.outputs.tag }}`,
-            and publishes the GitHub Release with `bin/shimmer`, `profile.d/load-manifest.sh`, and `SHA256SUMS`.
+            Merging this PR runs `mise run ci:all`, creates annotated tag `${{ steps.prep.outputs.tag }}`,
+            and publishes the GitHub Release with `bin/shimmer` and `SHA256SUMS`.
 
   publish-release:
     if: >-
@@ -132,12 +132,11 @@ jobs:
           git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}"
           git push origin "${RELEASE_TAG}"
           git-cliff --latest --strip header > release-notes.md
-          sha256sum bin/shimmer profile.d/load-manifest.sh > SHA256SUMS
+          sha256sum bin/shimmer > SHA256SUMS
           gh release create "${RELEASE_TAG}" \
             --title "${RELEASE_TAG}" \
             --notes-file release-notes.md \
             bin/shimmer \
-            profile.d/load-manifest.sh \
             SHA256SUMS
 
 ...

@@ -29,8 +29,7 @@ teardown() {
   expected_pfx="${TEST_DIR##*/}-sandbox"
   # Unique binary foo-thang should link as bare name under default prefix
   [ -L "${TEST_DIR}/target/bin/foo-thang" ]
-  # profile.d files link as {padded_seq}--{prefix}--{pkg}--{basename}, with load-manifest.sh exempt
-  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  # profile.d files link as {padded_seq}--{prefix}--{pkg}--{basename}
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--bar--some.lib" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--zee--some.lib" ]
@@ -79,6 +78,45 @@ teardown() {
   [ -f "${TEST_DIR}/target/bin/unmanaged" ]
 }
 
+@test "link__remove honors sources.list by default and scopes when explicit=1" {
+  source "${REPO_ROOT}/lib/source.sh"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+  src1="${TEST_DIR}/src1"
+  src2="${TEST_DIR}/src2"
+  mkdir -p "${src1}/pkg1/bin" "${src2}/pkg2/bin"
+  touch "${src1}/pkg1/bin/tool1" "${src2}/pkg2/bin/tool2"
+  printf '[sources]\npath=%s\npath=%s\n' "${src1}" "${src2}" > "${XDG_CONFIG_HOME}/shimmer/sources.list"
+
+  link__apply "" "${TEST_DIR}/target" "bin"
+  echo "external" > "${TEST_DIR}/target/bin/keepme"
+  [ -L "${TEST_DIR}/target/bin/tool1" ]
+  [ -L "${TEST_DIR}/target/bin/tool2" ]
+
+  run link__remove "${src1}" "${TEST_DIR}/target" "bin" 1
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/tool1" ]
+  [ -L "${TEST_DIR}/target/bin/tool2" ]
+  [ -f "${TEST_DIR}/target/bin/keepme" ]
+
+  link__apply "" "${TEST_DIR}/target" "bin"
+  [ -L "${TEST_DIR}/target/bin/tool1" ]
+  run link__remove "${TEST_DIR}/unrelated" "${TEST_DIR}/target" "bin" 0
+  [ "$status" -eq 0 ]
+  [ ! -e "${TEST_DIR}/target/bin/tool1" ]
+  [ ! -e "${TEST_DIR}/target/bin/tool2" ]
+  [ -f "${TEST_DIR}/target/bin/keepme" ]
+}
+
+@test "link__list does not glob-expand wildcard category operands" {
+  mkdir -p "${TEST_DIR}/cwd" "${TEST_DIR}/src/pkg/bin"
+  touch "${TEST_DIR}/cwd/bin" "${TEST_DIR}/src/pkg/bin/cmd"
+  cd "${TEST_DIR}/cwd"
+
+  run link__list "${TEST_DIR}/src" '*'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"packages=pkg"* ]]
+}
+
 @test "link__list emits configured sources with inline package directory names" {
   run link__list "${SANDBOX}" "bin profile.d"
   [ "$status" -eq 0 ]
@@ -125,16 +163,19 @@ EOF
   [ ! -L "${TEST_DIR}/target/profile.d/50--${mid_pfx}--pkgB--env.sh" ]
 }
 
-@test "link__apply omits redundant package for root-level profile.d and exempts load-manifest.sh" {
+@test "link__apply omits redundant package for root-level profile.d and applies normal naming to load-manifest.sh" {
   source "${REPO_ROOT}/lib/source.sh"
   sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
-  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer" "${TEST_DIR}/target/profile.d"
 
   overlay_dir="${TEST_DIR}/iterm-utils"
   same_name_root="${TEST_DIR}/myroot"
   mkdir -p "${overlay_dir}/profile.d" "${overlay_dir}/bin" "${same_name_root}/myroot/profile.d" "${same_name_root}/bin"
   touch "${overlay_dir}/profile.d/iterm2.sh" "${overlay_dir}/profile.d/load-manifest.sh" "${overlay_dir}/bin/imgcat"
   touch "${same_name_root}/myroot/profile.d/sub.sh" "${same_name_root}/bin/barecmd"
+
+  # Simulate stale legacy loader symlink owned by a configured source
+  ln -s "../../iterm-utils/profile.d/load-manifest.sh" "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh"
 
   cat <<EOF >"${sources_file}"
 [sources]
@@ -146,10 +187,11 @@ EOF
   run link__apply "" "${TEST_DIR}/target" "bin profile.d"
   [ "$status" -eq 0 ]
 
-  # Root-level profile.d omits package; load-manifest.sh is exempt
+  # Root-level profile.d omits package; load-manifest.sh uses standard namespacing and stale legacy link is pruned
   [ -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm2.sh" ]
   [ ! -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm-utils--iterm2.sh" ]
-  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/20--iterm-utils--load-manifest.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
 
   # Sub-package sharing root basename still retains its package segment
   [ -L "${TEST_DIR}/target/profile.d/50--${root_pfx}--myroot--sub.sh" ]
@@ -191,4 +233,29 @@ EOF
   [ "$status" -eq 0 ]
   [ ! -L "${TEST_DIR}/target/profile.d/10--oldpfx--git--aliases.sh" ]
   [ -L "${TEST_DIR}/target/profile.d/80--newpfx--git--aliases.sh" ]
+}
+
+@test "_link__pad_width returns minimum width 2 and widens for 3-digit sequences" {
+  run _link__pad_width ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "2" ]
+
+  run _link__pad_width "$(printf '/src/a\t5\t-\t0\n/src/b\tinvalid\t-\t0\n')"
+  [ "$status" -eq 0 ]
+  [ "$output" = "2" ]
+
+  run _link__pad_width "$(printf '/src/a\t5\t-\t0\n/src/b\t120\t-\t0\n')"
+  [ "$status" -eq 0 ]
+  [ "$output" = "3" ]
+}
+
+@test "_link__validate_plan accepts unique destinations and rejects conflicts" {
+  run _link__validate_plan "$(printf '/tgt/bin/a\t/src1/pkg/bin/a\n/tgt/bin/b\t/src2/pkg/bin/b\n')"
+  [ "$status" -eq 0 ]
+
+  run --separate-stderr _link__validate_plan "$(printf '/tgt/bin/dup\t/src1/pkg/bin/dup\n/tgt/bin/dup\t/src2/pkg/bin/dup\n')"
+  [ "$status" -ne 0 ]
+  [[ "$stderr" == *"/src1/pkg/bin/dup"* ]]
+  [[ "$stderr" == *"/src2/pkg/bin/dup"* ]]
+  [[ "$stderr" == *"prefix="* ]]
 }

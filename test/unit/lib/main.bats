@@ -37,3 +37,20 @@ teardown() {
   [ "$status" -eq 0 ]
   [ ! -d "${STATE_DIR}/shimmer-"*".lock.d" ]
 }
+
+@test "main function dispatches profile-load lock-free without resolving target" {
+  export TARGET_DIR="${TEST_DIR}/missing-target"
+  export XDG_STATE_HOME="${TEST_DIR}/state"
+  mkdir -p "${XDG_STATE_HOME}"
+
+  profile_load__run() {
+    printf 'STATE=%s;FILTERS=%s\n' "$1" "$2"
+    return 0
+  }
+
+  run main profile-load 00 '*alias*'
+  [ "$status" -eq 0 ]
+  [ "$output" = "STATE=${XDG_STATE_HOME};FILTERS='00' '*alias*'" ]
+  [ ! -e "${TARGET_DIR}" ]
+  [ ! -d "${XDG_STATE_HOME}/shimmer-"*".lock.d" ]
+}

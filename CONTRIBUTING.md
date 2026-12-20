@@ -124,8 +124,7 @@ deterministically into `bin/shimmer` by `scripts/build.sh`.
   Standard CI validates the Release PR before merge.
 - **Gated publication**: Merging the Release PR runs `mise run ci:all` (including
   the Docker multi-shell matrix), creates the annotated git tag, and publishes
-  the GitHub Release with `bin/shimmer`, `profile.d/load-manifest.sh`, and
-  `SHA256SUMS`.
+  the GitHub Release with `bin/shimmer` and `SHA256SUMS`.
 - **Local preview helpers**: Run `mise run release:version` (via
   `scripts/next-version.sh`) to compute the next tag and
   `mise run release:changelog` to preview unreleased `CHANGELOG.md` entries.

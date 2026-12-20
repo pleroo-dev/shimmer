@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034
+# shellcheck shell=sh
 
 # @name refactor
 # @brief Non-invasive source refactoring overlay module for shimmer.
@@ -119,42 +119,35 @@ refactor__create_overlay() {
 
   # Create overlay category directories
   if test -n "${_bin_payload}"; then
-    _bin_dir="${_overlay_dir}/bin"
-    _refactor__reset_category "${_bin_dir}" || return 1
-
-    printf '%s\n' "${_bin_items}" | while IFS="$(printf '\t')" read -r _target _link; do
-      test -n "${_target}" || continue
-      test -n "${_link}" || continue
-      _refactor__check_link_name "${_link}" || exit 1
-
-      # Warn if binary lacks executable bits
-      if ! test -x "${_target}"; then
-        log__warn "Binary target is not executable: ${_target}"
-      fi
-
-      # Compute relative path from bin dir to target
-      _rel_path="$(link__make_relative "${_bin_dir}" "${_target}")"
-      _refactor__install_link "${_rel_path}" "${_bin_dir}/${_link}" || exit 1
-    done || return 1
+    _refactor__link_category "${_overlay_dir}/bin" "${_bin_items}" 1 || return 1
   fi
 
   if test -n "${_profile_payload}"; then
-    _profile_dir="${_overlay_dir}/profile.d"
-    _refactor__reset_category "${_profile_dir}" || return 1
-
-    printf '%s\n' "${_profile_items}" | while IFS="$(printf '\t')" read -r _target _link; do
-      test -n "${_target}" || continue
-      test -n "${_link}" || continue
-      _refactor__check_link_name "${_link}" || exit 1
-
-      # Compute relative path from profile.d dir to target
-      _rel_path="$(link__make_relative "${_profile_dir}" "${_target}")"
-      _refactor__install_link "${_rel_path}" "${_profile_dir}/${_link}" || exit 1
-    done || return 1
+    _refactor__link_category "${_overlay_dir}/profile.d" "${_profile_items}" 0 || return 1
   fi
 
   printf '%s\n' "${_overlay_dir}"
   return 0
+}
+
+_refactor__link_category() {
+  _rlc_dir="$1"
+  _rlc_items="$2"
+  _rlc_warn_non_exec="${3:-0}"
+  _refactor__reset_category "${_rlc_dir}" || return 1
+
+  printf '%s\n' "${_rlc_items}" | while IFS="$(printf '\t')" read -r _target _link; do
+    test -n "${_target}" || continue
+    test -n "${_link}" || continue
+    _refactor__check_link_name "${_link}" || exit 1
+
+    if test "${_rlc_warn_non_exec}" -eq 1 && ! test -x "${_target}"; then
+      log__warn "Binary target is not executable: ${_target}"
+    fi
+
+    _rel_path="$(link__make_relative "${_rlc_dir}" "${_target}")"
+    _refactor__install_link "${_rel_path}" "${_rlc_dir}/${_link}" || exit 1
+  done || return 1
 }
 
 _refactor__check_link_name() {
@@ -175,7 +168,7 @@ _refactor__install_link() {
 }
 
 _refactor__reset_category() {
-  _link__check_category "${1%/*}" "${1##*/}" || return 1
+  link__check_category "${1%/*}" "${1##*/}" || return 1
   mkdir -p "$1" || return 1
   for _refactor_old in "$1"/*; do
     test -L "${_refactor_old}" || continue

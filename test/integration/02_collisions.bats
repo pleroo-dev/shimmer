@@ -81,7 +81,8 @@ teardown() {
   [[ "$output" == *"foo--foo-thang"* ]]
   [ "$(cat "${TARGET_DIR}/bin/foo--foo-thang")" = fallback ]
   [ -L "${TARGET_DIR}/profile.d/old-name" ]
-  [ ! -e "${TARGET_DIR}/profile.d/shimmer--load-manifest.sh" ]
+  expected_pfx="${TEST_DIR##*/}-sandbox"
+  [ ! -e "${TARGET_DIR}/profile.d/50--${expected_pfx}--foo--some.lib" ]
 }
 
 @test "ambiguous final names report both sources without installing links" {

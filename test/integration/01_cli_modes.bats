@@ -18,8 +18,8 @@ teardown() {
   [ "$status" -eq 0 ]
   expected_pfx="${TEST_DIR##*/}-sandbox"
   [ -L "${TEST_DIR}/target/bin/foo-thang" ]
-  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
+  [ ! -e "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
   [ -f "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv" ]
   manifest_verify_snapshot "${TEST_DIR}/home/.local/state/shimmer/manifest.tsv"
 }
@@ -153,4 +153,29 @@ teardown() {
   run --separate-stderr "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer --help
   [ "$status" -eq 0 ]
   [[ "$output" =~ "-V, --version" ]]
+  [[ "$output" =~ "profile-load [FILTER...]" ]]
+}
+
+@test "profile-load and --mode=profile-load emit sourcing statements" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  ./bin/shimmer apply
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer profile-load
+  [ "$status" -eq 0 ]
+  [[ "$output" == *". '${SANDBOX}/foo/profile.d/some.lib'"* ]]
+  first="$output"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer --mode=profile-load
+  [ "$status" -eq 0 ]
+  [ "$output" = "$first" ]
+}
+
+@test "shimmer list treats wildcard category literally without globbing cwd" {
+  cd "${SANDBOX}"
+  touch "${SANDBOX}/bin"
+
+  run "${SHIMMER_TEST_SHELL:-sh}" ./bin/shimmer list '*'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"packages="* ]]
 }

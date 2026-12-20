@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# shellcheck disable=SC2034,SC2004
+# shellcheck disable=SC2034,SC2004,SC2016
 set -eu
 
 readonly SHIMMER_VERSION='1.202612.0'
@@ -303,7 +303,8 @@ _source__queue_entry() {
   if test -n "${_sa_seq}"; then
     case "${_sa_seq}" in
       *[!0-9]*)
-        log__err "Invalid source sequence: ${_sa_seq}"; return 1
+        log__err "Invalid source sequence: ${_sa_seq}"
+        return 1
         ;;
     esac
   fi
@@ -361,7 +362,8 @@ EOF
         case "${_sa_operand}" in
           path=* | p=*) _sa_path="${_sa_operand#*=}" ;;
           *=*)
-            log__err "Unknown attribute: ${_sa_operand}"; return 1
+            log__err "Unknown attribute: ${_sa_operand}"
+            return 1
             ;;
           *) _sa_path="${_sa_operand}" ;;
         esac
@@ -595,42 +597,35 @@ refactor__create_overlay() {
 
   # Create overlay category directories
   if test -n "${_bin_payload}"; then
-    _bin_dir="${_overlay_dir}/bin"
-    _refactor__reset_category "${_bin_dir}" || return 1
-
-    printf '%s\n' "${_bin_items}" | while IFS="$(printf '\t')" read -r _target _link; do
-      test -n "${_target}" || continue
-      test -n "${_link}" || continue
-      _refactor__check_link_name "${_link}" || exit 1
-
-      # Warn if binary lacks executable bits
-      if ! test -x "${_target}"; then
-        log__warn "Binary target is not executable: ${_target}"
-      fi
-
-      # Compute relative path from bin dir to target
-      _rel_path="$(link__make_relative "${_bin_dir}" "${_target}")"
-      _refactor__install_link "${_rel_path}" "${_bin_dir}/${_link}" || exit 1
-    done || return 1
+    _refactor__link_category "${_overlay_dir}/bin" "${_bin_items}" 1 || return 1
   fi
 
   if test -n "${_profile_payload}"; then
-    _profile_dir="${_overlay_dir}/profile.d"
-    _refactor__reset_category "${_profile_dir}" || return 1
-
-    printf '%s\n' "${_profile_items}" | while IFS="$(printf '\t')" read -r _target _link; do
-      test -n "${_target}" || continue
-      test -n "${_link}" || continue
-      _refactor__check_link_name "${_link}" || exit 1
-
-      # Compute relative path from profile.d dir to target
-      _rel_path="$(link__make_relative "${_profile_dir}" "${_target}")"
-      _refactor__install_link "${_rel_path}" "${_profile_dir}/${_link}" || exit 1
-    done || return 1
+    _refactor__link_category "${_overlay_dir}/profile.d" "${_profile_items}" 0 || return 1
   fi
 
   printf '%s\n' "${_overlay_dir}"
   return 0
+}
+
+_refactor__link_category() {
+  _rlc_dir="$1"
+  _rlc_items="$2"
+  _rlc_warn_non_exec="${3:-0}"
+  _refactor__reset_category "${_rlc_dir}" || return 1
+
+  printf '%s\n' "${_rlc_items}" | while IFS="$(printf '\t')" read -r _target _link; do
+    test -n "${_target}" || continue
+    test -n "${_link}" || continue
+    _refactor__check_link_name "${_link}" || exit 1
+
+    if test "${_rlc_warn_non_exec}" -eq 1 && ! test -x "${_target}"; then
+      log__warn "Binary target is not executable: ${_target}"
+    fi
+
+    _rel_path="$(link__make_relative "${_rlc_dir}" "${_target}")"
+    _refactor__install_link "${_rel_path}" "${_rlc_dir}/${_link}" || exit 1
+  done || return 1
 }
 
 _refactor__check_link_name() {
@@ -651,7 +646,7 @@ _refactor__install_link() {
 }
 
 _refactor__reset_category() {
-  _link__check_category "${1%/*}" "${1##*/}" || return 1
+  link__check_category "${1%/*}" "${1##*/}" || return 1
   mkdir -p "$1" || return 1
   for _refactor_old in "$1"/*; do
     test -L "${_refactor_old}" || continue
@@ -668,7 +663,9 @@ CMD__MODE=""
 CMD__DIR_ACTION=""
 CMD__DIR_ARGS=""
 CMD__DIR_REST=""
+CMD__PROFILE_FILTERS=""
 CMD__SOURCE_DIR=""
+CMD__SOURCE_DIR_EXPLICIT=0
 CMD__TARGET_DIR=""
 CMD__STATE_DIR=""
 CMD__MAX_CKSUM=""
@@ -690,6 +687,10 @@ Commands:
   cksum                Compile session manifest without modifying links.
   remove               Prune symlinks owned by configured sources (aliases: rm, r).
   list                 Show configured sources and package directories (aliases: ls, l).
+  profile-load [FILTER...]
+                       Verify session manifest and emit POSIX profile sourcing
+                       statements. Plain filters match prefixes; glob filters
+                       (*, ?, [) match profile link basenames verbatim.
   refactor             Build relative symlink overlay for external directories.
                        Accepts --as=<name>, --bin=<files...>, --profile=<files...>.
   dir add <path>...    Register persistent source directory in sources.list.
@@ -698,7 +699,8 @@ Commands:
   dir list             List configured source directories (alias to shimmer list).
 
 Options:
-  --mode=<mode>        Operation mode: apply, cksum, remove, list, refactor, or dir.
+  --mode=<mode>        Operation mode: apply, cksum, remove, list, profile-load,
+                       refactor, or dir.
   --source-dir=<path>  Root directory containing package subtrees.
                        (Default: auto-resolved via sources.list or bin/..)
   --target-dir=<path>  Destination root prefix where links are created.
@@ -720,17 +722,19 @@ Positional Arguments:
 Session Manifest & Shell Startup:
   `shimmer` compiles a tamper-evident session manifest at:
     ${SHIMMER_MANIFEST_DIR:-<state-dir>/shimmer}/manifest.tsv
-  The checksum is embedded. Upgrade the startup loader before writing this
-  format. The upgraded loader can still read legacy manifest.cksum pairs.
-  Restore or regenerate a legacy pair before using an older loader again.
+  Source it in your shell startup file:
+    . <(/path/to/shimmer profile-load)          # Bash 4+, Zsh, ksh93
+    eval "$(/path/to/shimmer profile-load)"     # POSIX sh, dash, mksh, yash, Bash 3.2
+  Quote wildcard filter arguments (e.g. '*alias*') so the calling shell does
+  not expand them before shimmer receives them.
+  Only embedded-checksum `#shimmer-manifest-v1` manifests are accepted; run
+  `shimmer cksum` to regenerate legacy sidecar manifests.
 
 Session Integrity Modes (Env: SHIMMER_INTEGRITY_MODE):
   halt         Abort session sourcing immediately on any cksum mismatch.
   skip         Skip loading modified scripts; load verified scripts.
   warn         Load scripts anyway and display warning summary (default).
-  auto-update  Re-cksum modified files and update manifest.tsv on load.
-               (Requires interactive TTY or SHIMMER_CI=1; otherwise
-               degrades to 'warn' to prevent silent cksum laundering)
+  (Retired `auto-update` emits a stderr warning and degrades to `warn`.)
 
 Startup Debugging & Profiling (Env: SHIMMER_DEBUG_MODE):
   timed     Print single-line timing telemetry for each sourced script:
@@ -743,11 +747,13 @@ Startup Debugging & Profiling (Env: SHIMMER_DEBUG_MODE):
             key to cancel.
 
 Examples:
-  shimmer                         # Apply default categories (bin lib profile.d)
+  shimmer                         # Apply default categories (bin profile.d)
   shimmer bin                     # Apply only bin category
   shimmer remove                  # Remove all links owned by this repository
   shimmer remove bin              # Remove only bin links
   shimmer cksum                   # Recompile manifest.tsv without modifying links
+  shimmer profile-load            # Emit sourcing statements for verified profiles
+  shimmer profile-load 00 '*alias*' # Filter profiles by prefix or glob
   shimmer --target-dir=/opt/tools # Link into custom target prefix
 HELP_EOF
 }
@@ -796,8 +802,8 @@ opts__parse() {
       '-m' | '--mode')
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
-        case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor) ;;
-          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
+        case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor | profile-load) ;;
+          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor | profile-load" "$1" && break ;;
         esac
         OPT_MODE="${OPTARG}"
         shift
@@ -900,6 +906,18 @@ opts__parse() {
 }
 # Generated by getoptions (END)
 
+_opts__parse_dir_action() {
+  case "${1:-}" in
+    add | a) CMD__DIR_ACTION="add" ;;
+    remove | rm | r) CMD__DIR_ACTION="remove" ;;
+    list | ls | l) CMD__DIR_ACTION="list" ;;
+    *)
+      log__err "Unknown dir subcommand: $1. Available: add, rm, list"
+      return 1
+      ;;
+  esac
+}
+
 # @description Normalizes CLI flags, leading mode verbs, aliases, and defaults.
 # @arg $@ Arguments passed from command line
 # @return 0 on success, non-zero on error
@@ -918,14 +936,16 @@ opts__normalize() {
   CMD__DIR_ACTION=""
   CMD__DIR_ARGS=""
   CMD__DIR_REST=""
+  CMD__PROFILE_FILTERS=""
   CMD__REFACTOR_AS=""
   CMD__REFACTOR_BIN=""
   CMD__REFACTOR_PROFILE=""
+  CMD__SOURCE_DIR_EXPLICIT=0
 
   _leading_mode=""
   if test $# -gt 0; then
     case "$1" in
-      apply | cksum | snapshot | remove | rm | r | list | ls | l | refactor)
+      apply | cksum | snapshot | remove | rm | r | list | ls | l | refactor | profile-load)
         _leading_mode="$1"
         shift
         ;;
@@ -933,24 +953,8 @@ opts__normalize() {
         _leading_mode="dir"
         shift
         if test $# -gt 0; then
-          case "$1" in
-            add | a)
-              CMD__DIR_ACTION="add"
-              shift
-              ;;
-            remove | rm | r)
-              CMD__DIR_ACTION="remove"
-              shift
-              ;;
-            list | ls | l)
-              CMD__DIR_ACTION="list"
-              shift
-              ;;
-            *)
-              log__err "Unknown dir subcommand: $1. Available: add, rm, list"
-              return 1
-              ;;
-          esac
+          _opts__parse_dir_action "$1" || return 1
+          shift
         else
           CMD__DIR_ACTION="list"
         fi
@@ -967,28 +971,13 @@ opts__normalize() {
     remove | rm | r) CMD__MODE="remove" ;;
     cksum | snapshot) CMD__MODE="cksum" ;;
     list | ls | l) CMD__MODE="list" ;;
+    profile-load) CMD__MODE="profile-load" ;;
     refactor) CMD__MODE="refactor" ;;
     dir)
       if test -z "${CMD__DIR_ACTION}"; then
         if test $# -gt 0; then
-          case "$1" in
-            add | a)
-              CMD__DIR_ACTION="add"
-              shift
-              ;;
-            remove | rm | r)
-              CMD__DIR_ACTION="remove"
-              shift
-              ;;
-            list | ls | l)
-              CMD__DIR_ACTION="list"
-              shift
-              ;;
-            *)
-              log__err "Unknown dir subcommand: $1. Available: add, rm, list"
-              return 1
-              ;;
-          esac
+          _opts__parse_dir_action "$1" || return 1
+          shift
         else
           CMD__DIR_ACTION="list"
         fi
@@ -1009,6 +998,16 @@ opts__normalize() {
     while test $# -gt 0; do
       _escaped="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
       CMD__DIR_REST="${CMD__DIR_REST:+${CMD__DIR_REST} }'${_escaped}'"
+      shift
+    done
+  fi
+
+  # If profile-load mode, collect filter operands verbatim without globbing
+  if test "${CMD__MODE}" = "profile-load"; then
+    CMD__PROFILE_FILTERS=""
+    while test $# -gt 0; do
+      _escaped="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      CMD__PROFILE_FILTERS="${CMD__PROFILE_FILTERS:+${CMD__PROFILE_FILTERS} }'${_escaped}'"
       shift
     done
   fi
@@ -1082,10 +1081,13 @@ opts__normalize() {
   # Source directory resolution
   if test -n "${OPT_SOURCE_DIR}"; then
     CMD__SOURCE_DIR="${OPT_SOURCE_DIR}"
+    CMD__SOURCE_DIR_EXPLICIT=1
   elif test -n "${SHIMMER_SOURCE_DIR:-}"; then
     CMD__SOURCE_DIR="${SHIMMER_SOURCE_DIR}"
+    CMD__SOURCE_DIR_EXPLICIT=1
   else
     # Auto-resolve from script location or current directory
+    CMD__SOURCE_DIR_EXPLICIT=0
     _this="$(realpath "$0" 2>/dev/null || pwd -P)"
     case "${_this}" in
       */bin/shimmer)
@@ -1097,8 +1099,8 @@ opts__normalize() {
     esac
   fi
 
-  # Categories resolution (if not in dir or refactor mode)
-  if test "${CMD__MODE}" != "dir" && test "${CMD__MODE}" != "refactor"; then
+  # Categories resolution (if not in dir, refactor, or profile-load mode)
+  if test "${CMD__MODE}" != "dir" && test "${CMD__MODE}" != "refactor" && test "${CMD__MODE}" != "profile-load"; then
     # Check for bare positional directory arguments
     for _arg in "$@"; do
       case "${_arg}" in
@@ -1301,7 +1303,7 @@ _link__get_sources() {
 # @description Resolves a symlink by one hop without following further symlinks.
 # @arg $1 string Path to symlink
 # @return 0 on success emitting canonical one-hop path, 1 on failure
-_link__resolve_hop() {
+link__resolve_hop() {
   _rh_link="${1}"
   _rh_raw="$(readlink "${_rh_link}" 2>/dev/null || true)"
   test -n "${_rh_raw}" || return 1
@@ -1320,7 +1322,7 @@ _link__resolve_hop() {
 }
 
 # @description Rejects categories that are not direct, non-symlink target children.
-_link__check_category() {
+link__check_category() {
   case "$2" in
     "" | . | .. | */*)
       log__err "Invalid target category: $2"
@@ -1345,9 +1347,9 @@ _link__check_plan_path() {
 }
 
 # @description Tests whether a symlink points into a source or matches a trusted prior pair.
-_link__is_owned() (
+link__is_owned() (
   test -L "$1" || return 1
-  _owned_hop="$(_link__resolve_hop "$1")" || _owned_hop=""
+  _owned_hop="$(link__resolve_hop "$1")" || _owned_hop=""
   _owned_real="$(realpath "$1" 2>/dev/null)" || _owned_real=""
   while IFS='	' read -r _owned_root _owned_attrs; do
     test -n "${_owned_root}" || continue
@@ -1370,232 +1372,229 @@ EOF
 )
 
 # @description Applies relative symlinks for all packages and categories across all sources.
-# @arg $1 string Source directory (legacy fallback or override)
-# @arg $2 string Target directory
-# @arg $3 string Space-separated categories
-# @arg $4 string "plan" to validate without mutating links
-# @return 0 on success
-link__apply() (
-  _src_dir="${1:-}"
-  _tgt_dir="${2:-}"
-  _cats="${3:-bin profile.d}"
-  _plan_only="${4:-}"
-  set -f
-  # Categories are whitespace-delimited, not glob patterns.
-  # shellcheck disable=SC2086
-  set -- ${_cats}
-  set +f
-  _link__check_plan_path "${_tgt_dir}" || return 1
-
-  _configured_sources="$(_link__get_sources "${_src_dir}")" || {
-    log__err "No sources configured. Configure a source root first: shimmer dir add <path>"
-    return 1
-  }
-  _prior_links=""
-  if command -v manifest__ownership >/dev/null 2>&1; then
-    _prior_links="$(manifest__ownership "${_tgt_dir}")" || return 1
-  fi
-  _ownership_sources="${_configured_sources}
-${LINK__PREVIOUS_SOURCES:-}"
-
-  _max_seq=0
-  while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-    test -n "${_s_root}" || continue
-    case "${_s_seq}" in
-      "" | *[!0-9]*) _s_seq=50 ;;
+# @description Computes zero-padding width (minimum 2) from configured source sequences.
+# @arg $1 string Tab-separated configured source rows
+# @return 0 on success, emits integer width to stdout
+_link__pad_width() {
+  _pw_max=0
+  while IFS='	' read -r _pw_root _pw_seq _pw_pfx _pw_custom; do
+    test -n "${_pw_root}" || continue
+    case "${_pw_seq}" in
+      "" | *[!0-9]*) _pw_seq=50 ;;
     esac
-    if test "${_s_seq}" -gt "${_max_seq}"; then
-      _max_seq="${_s_seq}"
+    if test "${_pw_seq}" -gt "${_pw_max}"; then
+      _pw_max="${_pw_seq}"
     fi
+  done <<EOF
+${1:-}
+EOF
+  _pw_width="${#_pw_max}"
+  if test "${_pw_width}" -lt 2; then
+    _pw_width=2
+  fi
+  printf '%s\n' "${_pw_width}"
+}
+
+# @description Discovers candidate source files for a single category across configured roots.
+# Populates _candidate_files and _candidate_basenames in the caller's subshell scope.
+# @arg $1 string Category name
+# @return 0 on success, non-zero on unsafe plan path
+_link__discover_candidates() {
+  _dc_cat="$1"
+  _candidate_files=""
+  _candidate_basenames=""
+
+  # Iterate over sources in sequence order
+  while IFS='	' read -r _source_root _source_seq _source_pfx _source_custom; do
+    test -n "${_source_root}" || continue
+    case "${_source_seq}" in
+      "" | *[!0-9]*) _source_seq=50 ;;
+    esac
+    if test -z "${_source_pfx}" || test "${_source_pfx}" = "-"; then
+      _source_pfx="$(_link__default_prefix "${_source_root}")"
+      _source_custom=0
+    fi
+    _custom_flag="${_source_custom:-0}"
+
+    _scan_root="${_source_root}"
+    if test "${_source_root}" = "${LINK__OVERLAY_DIR:-}"; then
+      _scan_root="${LINK__OVERLAY_STAGE}"
+    fi
+    if test ! -d "${_scan_root}"; then
+      log__warn "Source directory does not exist or is unmounted: ${_source_root}"
+      continue
+    fi
+
+    # Check root-level category directory (self-package or refactor overlay)
+    if test -d "${_scan_root}/${_dc_cat}"; then
+      _root_pkg="${_source_root##*/}"
+      for _file in "${_scan_root}/${_dc_cat}"/*; do
+        test -e "${_file}" || continue
+        _link__check_plan_path "${_file}" || return 1
+        _bname="${_file##*/}"
+        _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_source_root}/${_dc_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
+"
+        _candidate_basenames="${_candidate_basenames}${_bname}
+"
+      done
+    fi
+
+    for _pkg_dir in "${_scan_root}"/*; do
+      test -d "${_pkg_dir}" || continue
+      _pkg="${_pkg_dir##*/}"
+      case "${_pkg}" in
+        .* | _*) continue ;;
+      esac
+
+      _cat_dir="${_pkg_dir}/${_dc_cat}"
+      test -d "${_cat_dir}" || continue
+
+      for _file in "${_cat_dir}"/*; do
+        test -e "${_file}" || continue
+        _link__check_plan_path "${_file}" || return 1
+        _bname="${_file##*/}"
+        _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_source_root}/${_pkg}/${_dc_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
+"
+        _candidate_basenames="${_candidate_basenames}${_bname}
+"
+      done
+    done
   done <<EOF
 ${_configured_sources}
 EOF
-  _pad_width="${#_max_seq}"
-  if test "${_pad_width}" -lt 2; then
-    _pad_width=2
+}
+
+# @description Identifies unmanaged target entries colliding with bare non-profile destinations.
+# Sets _external_basenames and appends warnings to _all_external_warnings in the caller's subshell.
+# @arg $1 string Category name
+# @arg $2 string Target category directory
+# @return 0 on success
+_link__detect_external_collisions() {
+  _dec_cat="$1"
+  _dec_subdir="$2"
+  _ext_collisions=""
+  _external_basenames=""
+
+  if test "${_dec_cat}" = "profile.d" || test -z "${_candidate_files}"; then
+    return 0
   fi
 
-  _all_collisions=""
-  _all_external_warnings=""
-
-  _plan=""
-  for _cat; do
-    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
-    _candidate_files=""
-    _candidate_basenames=""
-
-    # Iterate over sources in sequence order
-    while IFS='	' read -r _source_root _source_seq _source_pfx _source_custom; do
-      test -n "${_source_root}" || continue
-      case "${_source_seq}" in
-        "" | *[!0-9]*) _source_seq=50 ;;
-      esac
-      if test -z "${_source_pfx}" || test "${_source_pfx}" = "-"; then
-        _source_pfx="$(_link__default_prefix "${_source_root}")"
-        _source_custom=0
-      fi
-      _custom_flag="${_source_custom:-0}"
-
-      _scan_root="${_source_root}"
-      if test "${_source_root}" = "${LINK__OVERLAY_DIR:-}"; then
-        _scan_root="${LINK__OVERLAY_STAGE}"
-      fi
-      if test ! -d "${_scan_root}"; then
-        log__warn "Source directory does not exist or is unmounted: ${_source_root}"
-        continue
-      fi
-
-      # Check root-level category directory (self-package or refactor overlay)
-      if test -d "${_scan_root}/${_cat}"; then
-        _root_pkg="${_source_root##*/}"
-        for _file in "${_scan_root}/${_cat}"/*; do
-          test -e "${_file}" || continue
-          _link__check_plan_path "${_file}" || return 1
-          _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_root_pkg}	${_bname}	${_source_root}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	1
-"
-          _candidate_basenames="${_candidate_basenames}${_bname}
-"
-        done
-      fi
-
-      for _pkg_dir in "${_scan_root}"/*; do
-        test -d "${_pkg_dir}" || continue
-        _pkg="${_pkg_dir##*/}"
-        case "${_pkg}" in
-          .* | _*) continue ;;
-        esac
-
-        _cat_dir="${_pkg_dir}/${_cat}"
-        test -d "${_cat_dir}" || continue
-
-        for _file in "${_cat_dir}"/*; do
-          test -e "${_file}" || continue
-          _link__check_plan_path "${_file}" || return 1
-          _bname="${_file##*/}"
-          _candidate_files="${_candidate_files}${_pkg}	${_bname}	${_source_root}/${_pkg}/${_cat}/${_bname}	${_source_pfx}	${_source_root}	${_source_seq}	${_custom_flag}	0
-"
-          _candidate_basenames="${_candidate_basenames}${_bname}
-"
-        done
-      done
-    done <<EOF
-${_configured_sources}
-EOF
-
-    _tgt_subdir="${_tgt_dir}/${_cat}"
-
-    _duplicates=""
-    if test "${_cat}" != "profile.d" && test -n "${_candidate_basenames}"; then
-      _duplicates="$(printf '%s' "${_candidate_basenames}" | sort | uniq -d)"
+  _old_ifs="${IFS}"
+  IFS='	'
+  while read -r _p _b _f _pfx _root _seq _custom _is_root; do
+    test -n "${_p}" || continue
+    if test "${_custom}" = 1 && test "${_is_root}" != 1; then
+      continue
     fi
-
-    _ext_collisions=""
-    _external_basenames=""
-    if test "${_cat}" != "profile.d" && test -n "${_candidate_files}"; then
-      _old_ifs="${IFS}"
-      IFS='	'
-      while read -r _p _b _f _pfx _root _seq _custom _is_root; do
-        test -n "${_p}" || continue
-        if test "${_custom}" = 1 && test "${_is_root}" != 1; then
-          continue
-        fi
-        _dest="${_tgt_subdir}/${_b}"
-        if { test -e "${_dest}" || test -L "${_dest}"; } &&
-          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
-          _ext_collisions="${_ext_collisions}${_b}	${_p}
+    _dest="${_dec_subdir}/${_b}"
+    if { test -e "${_dest}" || test -L "${_dest}"; } &&
+      ! link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+      _ext_collisions="${_ext_collisions}${_b}	${_p}
 "
-        fi
-      done <<EOF
+    fi
+  done <<EOF
 ${_candidate_files}
 EOF
-      IFS="${_old_ifs}"
+  IFS="${_old_ifs}"
 
-      if test -n "${_ext_collisions}"; then
-        _external_basenames="$(printf '%s' "${_ext_collisions}" | awk -F'\t' '{print $1}' | sort -u)"
-        _ext_warn="$(printf '%s' "${_ext_collisions}" | _link__format_external_warnings "${_cat}" "${_tgt_dir}" "${_src_dir}")"
-        _all_external_warnings="${_all_external_warnings}${_ext_warn}
+  if test -n "${_ext_collisions}"; then
+    _external_basenames="$(printf '%s' "${_ext_collisions}" | awk -F'\t' '{print $1}' | sort -u)"
+    _ext_warn="$(printf '%s' "${_ext_collisions}" | _link__format_external_warnings "${_dec_cat}" "${_tgt_dir}" "${_src_dir}")"
+    _all_external_warnings="${_all_external_warnings}${_ext_warn}
 "
+  fi
+}
+
+# @description Computes and validates final symlink destinations for a single category.
+# Appends dest\tsrc rows to _plan and internal conflicts to _all_collisions in the caller's subshell.
+# @arg $1 string Category name
+# @arg $2 string Target category directory
+# @return 0 on success, non-zero if a destination name is invalid or occupied by an unmanaged entry
+_link__plan_category() {
+  _pc_cat="$1"
+  _pc_subdir="$2"
+  _duplicates=""
+
+  if test "${_pc_cat}" != "profile.d" && test -n "${_candidate_basenames}"; then
+    _duplicates="$(printf '%s' "${_candidate_basenames}" | sort | uniq -d)"
+  fi
+
+  test -n "${_candidate_files}" || return 0
+
+  while IFS='	' read -r _p _b _f _pfx _root _seq _custom _is_root; do
+    test -n "${_p}" || continue
+
+    if test "${_pc_cat}" = "profile.d"; then
+      _seq_clean="${_seq#"${_seq%%[!0]*}"}"
+      _seq_clean="${_seq_clean:-0}"
+      _padded_seq="$(printf "%0${_pad_width}d" "${_seq_clean}")"
+      if test "${_is_root}" = "1"; then
+        _link_name="${_padded_seq}--${_pfx}--${_b}"
+      else
+        _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
       fi
-    fi
-
-    # Record final destinations for all categories before changing any of them.
-    if test -n "${_candidate_files}"; then
-      while IFS='	' read -r _p _b _f _pfx _root _seq _custom _is_root; do
-        test -n "${_p}" || continue
-
-        if test "${_cat}" = "profile.d"; then
-          if test "${_b}" = "load-manifest.sh"; then
-            _link_name="shimmer--load-manifest.sh"
-          else
-            _seq_clean="${_seq#"${_seq%%[!0]*}"}"
-            _seq_clean="${_seq_clean:-0}"
-            _padded_seq="$(printf "%0${_pad_width}d" "${_seq_clean}")"
-            if test "${_is_root}" = "1"; then
-              _link_name="${_padded_seq}--${_pfx}--${_b}"
-            else
-              _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
-            fi
-          fi
-        elif test "${_custom}" = "1" && test "${_is_root}" != "1"; then
-          _link_name="${_pfx}--${_p}--${_b}"
-        else
-          _is_dup=0
-          if test -n "${_duplicates}"; then
-            case "
+    elif test "${_custom}" = "1" && test "${_is_root}" != "1"; then
+      _link_name="${_pfx}--${_p}--${_b}"
+    else
+      _is_dup=0
+      if test -n "${_duplicates}"; then
+        case "
 ${_duplicates}
 " in
-              *"
+          *"
 ${_b}
 "*)
-                _is_dup=1
-                _all_collisions="${_all_collisions}${_cat}	${_b}	${_p}	${_root}
+            _is_dup=1
+            _all_collisions="${_all_collisions}${_pc_cat}	${_b}	${_p}	${_root}
 "
-                ;;
-            esac
-          fi
-
-          if test -n "${_external_basenames}"; then
-            case "
-${_external_basenames}
-" in
-              *"
-${_b}
-"*)
-                _is_dup=1
-                ;;
-            esac
-          fi
-
-          if test "${_is_dup}" -eq 1; then
-            _link_name="${_p}--${_b}"
-          else
-            _link_name="${_b}"
-          fi
-        fi
-
-        case "${_link_name}" in
-          "" | . | .. | */*)
-            log__err "Invalid generated link name: ${_link_name}"
-            return 1
             ;;
         esac
-        _dest="${_tgt_subdir}/${_link_name}"
-        _link__check_plan_path "${_dest}" || return 1
-        if { test -e "${_dest}" || test -L "${_dest}"; } &&
-          ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
-          log__err "Cannot link ${_f}: destination is occupied by an unmanaged entry: ${_dest}"
-          return 1
-        fi
-        _plan="${_plan}${_dest}	${_f}
+      fi
+
+      if test -n "${_external_basenames}"; then
+        case "
+${_external_basenames}
+" in
+          *"
+${_b}
+"*)
+            _is_dup=1
+            ;;
+        esac
+      fi
+
+      if test "${_is_dup}" -eq 1; then
+        _link_name="${_p}--${_b}"
+      else
+        _link_name="${_b}"
+      fi
+    fi
+
+    case "${_link_name}" in
+      "" | . | .. | */*)
+        log__err "Invalid generated link name: ${_link_name}"
+        return 1
+        ;;
+    esac
+    _dest="${_pc_subdir}/${_link_name}"
+    _link__check_plan_path "${_dest}" || return 1
+    if { test -e "${_dest}" || test -L "${_dest}"; } &&
+      ! link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+      log__err "Cannot link ${_f}: destination is occupied by an unmanaged entry: ${_dest}"
+      return 1
+    fi
+    _plan="${_plan}${_dest}	${_f}
 "
-      done <<EOF
+  done <<EOF
 ${_candidate_files}
 EOF
-    fi
-  done
+}
 
-  if ! _conflicts="$(printf '%s' "${_plan}" | awk -F '\t' '
+# @description Rejects plans where distinct sources resolve to the same destination path.
+# @arg $1 string Tab-separated dest\tsrc plan
+# @return 0 on valid plan, 1 on conflict
+_link__validate_plan() {
+  if ! _conflicts="$(printf '%s' "${1:-}" | awk -F '\t' '
     $1 in source && source[$1] != $2 {
       printf "Conflicting sources for %s: %s and %s. Use distinct prefix= values where applicable.\n", $1, source[$1], $2
       failed = 1
@@ -1606,34 +1605,43 @@ EOF
     log__err "${_conflicts}"
     return 1
   fi
-  test "${_plan_only}" != plan || return 0
+  return 0
+}
 
-  for _cat; do
-    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
-    _tgt_subdir="${_tgt_dir}/${_cat}"
-    if test -d "${_tgt_subdir}"; then
-      for _existing in "${_tgt_subdir}"/*; do
+# @description Prunes owned symlinks absent from the validated plan across target categories.
+# @arg $@ string Category names
+# @return 0 on success
+_link__prune_stale() {
+  for _ps_cat; do
+    link__check_category "${_tgt_dir}" "${_ps_cat}" || return 1
+    _ps_subdir="${_tgt_dir}/${_ps_cat}"
+    if test -d "${_ps_subdir}"; then
+      for _existing in "${_ps_subdir}"/*; do
         test -L "${_existing}" || continue
         case "
 ${_plan}" in
           *"
 ${_existing}	"*) continue ;;
         esac
-        if _link__is_owned "${_existing}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+        if link__is_owned "${_existing}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
           rm -f "${_existing}" || return 1
         fi
       done
     fi
   done
+}
 
+# @description Materializes validated symlink plan entries and emits collision warnings to stderr.
+# @return 0 on success
+_link__install_plan() {
   while IFS='	' read -r _dest _file; do
     test -n "${_dest}" || continue
     _tgt_subdir="${_dest%/*}"
-    _link__check_category "${_tgt_dir}" "${_tgt_subdir##*/}" || return 1
+    link__check_category "${_tgt_dir}" "${_tgt_subdir##*/}" || return 1
     mkdir -p "${_tgt_subdir}" || return 1
     _rel_src="$(link__make_relative "${_tgt_subdir}" "${_file}")" || return 1
     if test -e "${_dest}" || test -L "${_dest}"; then
-      if ! _link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
+      if ! link__is_owned "${_dest}" "${_ownership_sources}" "${_prior_links}" "${_tgt_dir}"; then
         log__err "Destination changed since preflight: ${_dest}"
         return 1
       fi
@@ -1657,28 +1665,77 @@ EOF
       printf '%s\n' "${_warn_out}" >&2
     fi
   fi
+}
 
+# @arg $1 string Source directory (legacy fallback or override)
+# @arg $2 string Target directory
+# @arg $3 string Space-separated categories
+# @arg $4 string "plan" to validate without mutating links
+# @return 0 on success
+link__apply() (
+  _src_dir="${1:-}"
+  _tgt_dir="${2:-}"
+  _cats="${3:-bin profile.d}"
+  _plan_only="${4:-}"
+  set -f
+  # shellcheck disable=SC2086 # Categories are whitespace-delimited, not glob patterns.
+  set -- ${_cats}
+  set +f
+  _link__check_plan_path "${_tgt_dir}" || return 1
+
+  _configured_sources="$(_link__get_sources "${_src_dir}")" || {
+    log__err "No sources configured. Configure a source root first: shimmer dir add <path>"
+    return 1
+  }
+  _prior_links=""
+  if command -v manifest__ownership >/dev/null 2>&1; then
+    _prior_links="$(manifest__ownership "${_tgt_dir}")" || return 1
+  fi
+  _ownership_sources="${_configured_sources}
+${LINK__PREVIOUS_SOURCES:-}"
+
+  _pad_width="$(_link__pad_width "${_configured_sources}")"
+  _all_collisions=""
+  _all_external_warnings=""
+  _plan=""
+
+  # Record final destinations for all categories before changing any of them.
+  for _cat; do
+    link__check_category "${_tgt_dir}" "${_cat}" || return 1
+    _tgt_subdir="${_tgt_dir}/${_cat}"
+    _link__discover_candidates "${_cat}" || return 1
+    _link__detect_external_collisions "${_cat}" "${_tgt_subdir}"
+    _link__plan_category "${_cat}" "${_tgt_subdir}" || return 1
+  done
+
+  _link__validate_plan "${_plan}" || return 1
+  test "${_plan_only}" != plan || return 0
+
+  _link__prune_stale "$@" || return 1
+  _link__install_plan || return 1
   return 0
 )
 
 # @description Prunes managed symlinks whose canonical targets resolve in any configured source.
-# @arg $1 string Source directory (fallback)
+# @arg $1 string Source directory (explicit override or fallback)
 # @arg $2 string Target directory
 # @arg $3 string Space-separated categories
+# @arg $4 string "1" if $1 is an explicit override scoped to one root (default: "0")
 # @return 0 on success
 link__remove() (
   _src_dir="${1:-}"
   _tgt_dir="${2:-}"
   _cats="${3:-bin profile.d}"
+  _explicit="${4:-0}"
   set -f
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2086 # Categories are whitespace-delimited, not glob patterns.
   set -- ${_cats}
   set +f
   for _cat; do
-    _link__check_category "${_tgt_dir}" "${_cat}" || return 1
+    link__check_category "${_tgt_dir}" "${_cat}" || return 1
   done
 
-  if test -n "${_src_dir}"; then
+  if test "${_explicit}" = "1" && test -n "${_src_dir}"; then
     _canon_src="$(realpath "${_src_dir}" 2>/dev/null || printf '%s' "${_src_dir}")"
     _configured_sources="${_canon_src}	50	-"
   else
@@ -1691,29 +1748,7 @@ link__remove() (
 
     for _entry in "${_tgt_subdir}"/*; do
       test -L "${_entry}" || continue
-      _hop_target="$(_link__resolve_hop "${_entry}" || true)"
-      _dest_target="$(realpath "${_entry}" 2>/dev/null || readlink "${_entry}" 2>/dev/null || true)"
-
-      _is_owned=0
-      while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-        test -n "${_s_root}" || continue
-        case "${_hop_target}" in
-          "${_s_root}"/*)
-            _is_owned=1
-            break
-            ;;
-        esac
-        case "${_dest_target}" in
-          "${_s_root}"/*)
-            _is_owned=1
-            break
-            ;;
-        esac
-      done <<EOF
-${_configured_sources}
-EOF
-
-      if test "${_is_owned}" -eq 1; then
+      if link__is_owned "${_entry}" "${_configured_sources}"; then
         rm -f "${_entry}"
       fi
     done
@@ -1726,9 +1761,13 @@ EOF
 # @arg $1 string Source directory (fallback)
 # @arg $2 string Space-separated categories (optional, default: bin profile.d)
 # @return 0 on success, emits configured sources with inline packages to stdout
-link__list() {
+link__list() (
   _src_dir="${1:-}"
   _cats="${2:-bin profile.d}"
+  set -f
+  # shellcheck disable=SC2086 # Categories are whitespace-delimited, not glob patterns.
+  set -- ${_cats}
+  set +f
 
   _configured_sources="$(_link__get_sources "${_src_dir}")" || {
     printf 'No sources configured.\n'
@@ -1742,7 +1781,7 @@ link__list() {
     _pkgs=""
 
     if test -d "${_source_root}"; then
-      for _cat in ${_cats}; do
+      for _cat; do
         if test -d "${_source_root}/${_cat}"; then
           _root_pkg="${_source_root##*/}"
           _pkgs="${_pkgs}${_root_pkg}
@@ -1757,7 +1796,7 @@ link__list() {
         case "${_pkg}" in
           .* | _*) continue ;;
           *)
-            for _cat in ${_cats}; do
+            for _cat; do
               if test -d "${_pkg_dir}/${_cat}"; then
                 _pkgs="${_pkgs}${_pkg}
 "
@@ -1785,12 +1824,12 @@ ${_configured_sources}
 EOF
 
   return 0
-}
+)
 
 # @name manifest
 # @brief Session manifest compilation and signature generation module.
-# @description Compiles a deterministic, tamper-evident session manifest (manifest.tsv)
-# and sidecar checksum file (manifest.cksum) recording file signatures.
+# @description Compiles a deterministic, tamper-evident, versioned session manifest
+# (manifest.tsv) with an embedded payload checksum recording file signatures.
 
 MANIFEST__STAT_FLAG="${SHIMMER_STAT_FLAG:-}"
 MANIFEST__STAT_FMT="${SHIMMER_STAT_FMT:-}"
@@ -1897,18 +1936,32 @@ manifest__publish() (
   } >"${_mp_tmp}" && mv -f "${_mp_tmp}" "${_mp_file}"
 )
 
+# @description Copies a manifest into a snapshot file and verifies its v1 header and checksum.
+# @arg $1 string Path to manifest.tsv
+# @arg $2 string Path to destination snapshot file
+# @return 0 on valid #shimmer-manifest-v1 snapshot, 1 otherwise
+manifest__verify_snapshot() {
+  _mvs_src="${1:-}"
+  _mvs_dst="${2:-}"
+  test -f "${_mvs_src}" || return 1
+  cat "${_mvs_src}" >"${_mvs_dst}" || return 1
+  IFS= read -r _mvs_header <"${_mvs_dst}" || return 1
+  case "${_mvs_header}" in '#shimmer-manifest-v1	'*) ;; *) return 1 ;; esac
+  _mvs_ck="$(tail -n +2 "${_mvs_dst}" | cksum)" || return 1
+  test "${_mvs_header#*'	'}" = "${_mvs_ck%% *}" || return 1
+  test "$(sed -n '2p' "${_mvs_dst}")" = '#type	real_path	spec_data	link_path' || return 1
+  _mvs_binding="$(sed -n '3p' "${_mvs_dst}")" || return 1
+  case "${_mvs_binding}" in '#target	'*) ;; *) return 1 ;; esac
+  return 0
+}
+
 # @description Emits prior link and target pairs only from a verified, target-bound snapshot.
 manifest__ownership() (
   _mo_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
   test -f "${_mo_file}" || return 0
   _mo_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-ownership.XXXXXX")" || return 1
   trap 'rm -f "${_mo_snapshot}"' EXIT
-  cat "${_mo_file}" >"${_mo_snapshot}" || return 1
-  IFS= read -r _mo_header <"${_mo_snapshot}" || return 0
-  case "${_mo_header}" in '#shimmer-manifest-v1	'*) ;; *) return 0 ;; esac
-  _mo_ck="$(tail -n +2 "${_mo_snapshot}" | cksum)" || return 1
-  test "${_mo_header#*'	'}" = "${_mo_ck%% *}" || return 0
-  test "$(sed -n '2p' "${_mo_snapshot}")" = '#type	real_path	spec_data	link_path' || return 0
+  manifest__verify_snapshot "${_mo_file}" "${_mo_snapshot}" || return 0
   test "$(sed -n '3p' "${_mo_snapshot}")" = "#target	$1" || return 0
   awk -F '\t' '($1 == "P" || $1 == "B") && NF == 4 { print $4 "\t" $2 }' "${_mo_snapshot}"
 )
@@ -1956,42 +2009,9 @@ manifest__compile() {
     _cat_items=""
     for _item in "${_cat_dir}"/*; do
       test -L "${_item}" || continue
-      case "${_item}" in
-        */load-manifest.sh | *--load-manifest.sh) continue ;;
-      esac
 
-      _hop_tgt="$(_link__resolve_hop "${_item}" || true)"
+      link__is_owned "${_item}" "${_known_sources}" || continue
       _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"
-
-      _is_owned=0
-      if test -n "${_known_sources}"; then
-        while IFS='	' read -r _s_root _s_seq _s_pfx _s_custom; do
-          test -n "${_s_root}" || continue
-          case "${_hop_tgt}" in
-            "${_s_root}"/*)
-              _is_owned=1
-              break
-              ;;
-          esac
-          case "${_real_tgt}" in
-            "${_s_root}"/*)
-              _is_owned=1
-              break
-              ;;
-          esac
-        done <<EOF
-${_known_sources}
-EOF
-      elif test -n "${_src_dir}"; then
-        case "${_hop_tgt}" in
-          "${_src_dir}"/*) _is_owned=1 ;;
-        esac
-        case "${_real_tgt}" in
-          "${_src_dir}"/*) _is_owned=1 ;;
-        esac
-      fi
-
-      test "${_is_owned}" -eq 1 || continue
       test -f "${_real_tgt}" || continue
 
       _rel_name="${_cat}/${_item##*/}"
@@ -2036,6 +2056,349 @@ EOF
 
   manifest__publish "${_m_file}" "${_entries}"
 }
+
+# @name profile_load
+# @brief Read-only session manifest verifier and POSIX startup stream emitter.
+# @description Validates `#shimmer-manifest-v1` snapshots lock-free, applies
+# optional prefix/glob profile filters, enforces `halt`/`skip`/`warn` integrity
+# modes, and emits flat POSIX shell statements suitable for `. <(...)` and
+# `eval "$(...)"`.
+
+# @description Single-quotes a string for literal POSIX shell evaluation.
+# @arg $1 string Raw text
+_profile_load__quote_word() (
+  printf "'"
+  _pl_word="$1"
+  while :; do
+    case "${_pl_word}" in
+      *"'"*)
+        printf '%s%s' "${_pl_word%%"'"*}" "'\\''"
+        _pl_word="${_pl_word#*"'"}"
+        ;;
+      *) break ;;
+    esac
+  done
+  printf "%s'" "${_pl_word}"
+)
+
+# @description Prints current epoch timestamp in nanoseconds or seconds.
+# @arg $1 integer 1 for nanosecond precision, 0 for second precision
+_profile_load__now() {
+  if test "$1" -eq 1; then
+    date +%s%N
+  else
+    date +%s
+  fi
+}
+
+# @description Tests whether a profile link basename matches any quoted filter.
+# Plain filters match as prefixes; filters containing *, ?, or [ match as globs.
+# @arg $1 string Profile link basename (link_path with leading profile.d/ stripped)
+# @arg $2 string Single-quoted filter words from opts__normalize
+# @return 0 on match, 1 otherwise
+_profile_load__matches_filters() {
+  _pl_bname="$1"
+  eval "set -- $2"
+  for _pl_f in "$@"; do
+    case "${_pl_f}" in
+      *'*'* | *'?'* | *'['*) _pl_pat="${_pl_f}" ;;
+      *) _pl_pat="${_pl_f}*" ;;
+    esac
+    # shellcheck disable=SC2254 # Dynamic POSIX case glob matching is intentional.
+    case "${_pl_bname}" in
+      ${_pl_pat}) return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# @description Emits helper functions and state initialization for timed/paused debug modes.
+# @arg $1 integer 1 for nanosecond precision, 0 for second precision
+_profile_load__emit_debug_setup() {
+  printf '_shimmer_t_load_sum=0\n'
+  if test "$1" -eq 1; then
+    printf '_shimmer_now() { date +%%s%%N; }\n'
+    printf '_shimmer_diff() { awk -v s="$1" -v e="$2" '\''BEGIN { printf "%%.3fs\\n", (e - s) / 1000000000 }'\''; }\n'
+  else
+    printf '_shimmer_now() { date +%%s; }\n'
+    printf '_shimmer_diff() { awk -v s="$1" -v e="$2" '\''BEGIN { printf "%%ds\\n", (e - s) }'\''; }\n'
+  fi
+  printf '_shimmer_debug_teardown() { unset _shimmer_t_load_sum _shimmer_t0 _shimmer_t1 _shimmer_dur _shimmer_status _shimmer_pre_hook_path _shimmer_paused_resp _shimmer_cksum_dur _shimmer_load_dur _shimmer_total_dur; unset -f _shimmer_now _shimmer_diff _shimmer_debug_teardown 2>/dev/null || true; }\n'
+}
+
+# @description Emits POSIX statements to source one verified profile entry.
+# @arg $1 string Relative link_path (e.g. profile.d/50--...)
+# @arg $2 string Canonical target file path
+# @arg $3 string Display checksum
+# @arg $4 string Debug mode ("", "timed", or "paused")
+_profile_load__emit_entry() {
+  _pl_e_rel="$1"
+  _pl_e_target="$2"
+  _pl_e_cksum="$3"
+  _pl_e_debug="$4"
+  _pl_e_qtarget="$(_profile_load__quote_word "${_pl_e_target}")"
+  _pl_e_pre="${SHIMMER_PROFILE_PRE_COMMAND:-}"
+  _pl_e_post="${SHIMMER_PROFILE_POST_COMMAND:-}"
+
+  if test -z "${_pl_e_debug}" && test -z "${_pl_e_pre}" && test -z "${_pl_e_post}"; then
+    printf '. %s\n' "${_pl_e_qtarget}"
+    return 0
+  fi
+
+  _pl_e_bname="${_pl_e_rel##*/}"
+  _pl_e_qbname="$(_profile_load__quote_word "${_pl_e_bname}")"
+
+  if test "${_pl_e_debug}" = "paused"; then
+    printf "printf 'continue paused? [Y] ' >&2\n"
+    printf 'if test -r /dev/tty && test -t 1; then read -r _shimmer_paused_resp </dev/tty || _shimmer_paused_resp=n; else read -r _shimmer_paused_resp || _shimmer_paused_resp=n; fi\n'
+    printf 'case "${_shimmer_paused_resp}" in "" | [Yy] | [Yy][Ee][Ss]) ;; *) _shimmer_debug_teardown; return 1 2>/dev/null || exit 1 ;; esac\n'
+  fi
+
+  if test -n "${_pl_e_pre}" || test -n "${_pl_e_post}"; then
+    printf '_shimmer_pre_hook_path="${PATH}"\n'
+  fi
+
+  if test -n "${_pl_e_pre}"; then
+    printf '( SHIMMER_HOOK_SCRIPT=%s SHIMMER_HOOK_TARGET=%s SHIMMER_PRE_PATH="${_shimmer_pre_hook_path}"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_PRE_PATH; eval %s )\n' \
+      "${_pl_e_qbname}" \
+      "${_pl_e_qtarget}" \
+      "$(_profile_load__quote_word "${_pl_e_pre}")"
+  fi
+
+  if test -n "${_pl_e_debug}"; then
+    _pl_e_abbrev="${_pl_e_cksum:-000000}"
+    if test "${#_pl_e_abbrev}" -gt 7; then
+      _pl_e_abbrev="$(printf '%.7s' "${_pl_e_abbrev}")"
+    fi
+    printf '_shimmer_t0="$(_shimmer_now)"\n'
+    printf '. %s\n' "${_pl_e_qtarget}"
+    printf '_shimmer_status=$?\n'
+    printf '_shimmer_t1="$(_shimmer_now)"\n'
+    printf '_shimmer_dur="$(_shimmer_diff "${_shimmer_t0}" "${_shimmer_t1}")"\n'
+    printf '_shimmer_t_load_sum=$((_shimmer_t_load_sum + (_shimmer_t1 - _shimmer_t0)))\n'
+    printf "printf '[%%s] [%%s] %%s\\\\n' \"\${_shimmer_dur}\" %s %s\n" \
+      "$(_profile_load__quote_word "${_pl_e_abbrev}")" \
+      "$(_profile_load__quote_word "${_pl_e_rel}")"
+  else
+    printf '. %s\n' "${_pl_e_qtarget}"
+  fi
+
+  if test -n "${_pl_e_post}"; then
+    if test -z "${_pl_e_debug}"; then
+      printf '_shimmer_status=$?\n'
+    fi
+    printf '( SHIMMER_HOOK_SCRIPT=%s SHIMMER_HOOK_TARGET=%s SHIMMER_HOOK_STATUS="${_shimmer_status}" SHIMMER_PRE_PATH="${_shimmer_pre_hook_path}"; export SHIMMER_HOOK_SCRIPT SHIMMER_HOOK_TARGET SHIMMER_HOOK_STATUS SHIMMER_PRE_PATH; eval %s )\n' \
+      "${_pl_e_qbname}" \
+      "${_pl_e_qtarget}" \
+      "$(_profile_load__quote_word "${_pl_e_post}")"
+    printf 'unset _shimmer_status\n'
+  elif test -n "${_pl_e_debug}"; then
+    printf 'unset _shimmer_status\n'
+  fi
+
+  if test -n "${_pl_e_pre}" || test -n "${_pl_e_post}"; then
+    printf 'unset _shimmer_pre_hook_path\n'
+  fi
+}
+
+# @description Emits the debug timing summary and tears down emitted debug helpers/vars.
+# @arg $1 integer Elapsed cksum verification phase duration (ns or s)
+_profile_load__emit_debug_summary() {
+  printf '_shimmer_cksum_dur="$(_shimmer_diff 0 %s)"\n' "$1"
+  printf '_shimmer_load_dur="$(_shimmer_diff 0 "${_shimmer_t_load_sum}")"\n'
+  printf '_shimmer_total_dur="$(_shimmer_diff 0 "$((%s + _shimmer_t_load_sum))")"\n' "$1"
+  printf "printf '[%%s cksum] [%%s load] [%%s total]\\\\n' \"\${_shimmer_cksum_dur}\" \"\${_shimmer_load_dur}\" \"\${_shimmer_total_dur}\"\n"
+  printf '_shimmer_debug_teardown\n'
+}
+
+# @description Verifies manifest.tsv read-only and emits POSIX profile sourcing statements.
+# @arg $1 string Resolved state directory (used when SHIMMER_MANIFEST_DIR is unset)
+# @arg $2 string Single-quoted filter operands (empty string for unfiltered)
+# @return 0 on success (including missing manifest.tsv), 1 on tamper or halt mismatch
+profile_load__run() (
+  _pl_state_dir="${1:-${XDG_STATE_HOME:-${HOME}/.local/state}}"
+  _pl_filters="${2:-}"
+  _pl_manifest_dir="${SHIMMER_MANIFEST_DIR:-${_pl_state_dir}/shimmer}"
+  _pl_manifest_file="${_pl_manifest_dir}/manifest.tsv"
+
+  test -f "${_pl_manifest_file}" || return 0
+
+  _pl_mode="${SHIMMER_INTEGRITY_MODE:-warn}"
+  case "${_pl_mode}" in
+    halt | skip | warn) ;;
+    auto-update)
+      log__warn "SHIMMER_INTEGRITY_MODE=auto-update is retired in v2; degrading to 'warn'. Run 'shimmer cksum' to update manifest signatures."
+      _pl_mode="warn"
+      ;;
+    *) _pl_mode="warn" ;;
+  esac
+
+  case "${SHIMMER_DEBUG_MODE:-}" in
+    timed) _pl_debug="timed" ;;
+    paused) _pl_debug="paused" ;;
+    *) _pl_debug="" ;;
+  esac
+
+  _pl_has_hires=0
+  _pl_t_cksum_start=0
+  _pl_t_cksum_end=0
+  if test -n "${_pl_debug}"; then
+    _pl_test_date="$(date +%s%N 2>/dev/null || true)"
+    case "${_pl_test_date}" in
+      *[!0-9]* | "") ;;
+      *) _pl_has_hires=1 ;;
+    esac
+    _pl_t_cksum_start="$(_profile_load__now "${_pl_has_hires}")"
+  fi
+
+  _pl_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-profile-load.XXXXXX")" || return 1
+  trap 'rm -f "${_pl_snapshot}"' EXIT
+  trap 'exit 1' HUP INT TERM
+
+  if ! manifest__verify_snapshot "${_pl_manifest_file}" "${_pl_snapshot}"; then
+    printf 'shimmer: CRITICAL INTEGRITY TAMPER on %s! Invalid manifest snapshot (if upgrading from a legacy manifest, run `shimmer cksum`); halting session startup.\n' \
+      "${_pl_manifest_file}" >&2
+    printf 'return 1 2>/dev/null || exit 1\n'
+    return 1
+  fi
+
+  _pl_mismatches=""
+  _pl_skipped=""
+  _pl_queue=""
+
+  while IFS='	' read -r _pl_type _pl_target _pl_expected_sig _pl_rel; do
+    case "${_pl_type}" in
+      P | B) ;;
+      *) continue ;;
+    esac
+
+    if test -n "${_pl_filters}"; then
+      test "${_pl_type}" = "P" || continue
+      _profile_load__matches_filters "${_pl_rel#profile.d/}" "${_pl_filters}" || continue
+    fi
+
+    _pl_is_mismatch=0
+    _pl_missing=0
+    _pl_curr_sig=""
+    _pl_display_cksum=""
+
+    if test -f "${_pl_target}"; then
+      _manifest__stat_meta "${_pl_target}" || true
+      if test -n "${_MANIFEST__META}"; then
+        _pl_curr_mtime="${_MANIFEST__META%%:*}"
+        _pl_curr_size="${_MANIFEST__META#*:}"
+      else
+        _pl_curr_mtime=""
+        _pl_curr_size=""
+      fi
+
+      _pl_exp_mtime="${_pl_expected_sig%%:*}"
+      _pl_rest="${_pl_expected_sig#*:}"
+      _pl_exp_size="${_pl_rest%%:*}"
+      _pl_exp_cksum="${_pl_rest#*:}"
+
+      _pl_curr_ck=""
+      if test -n "${_pl_exp_cksum}"; then
+        if _pl_curr_ck="$(cksum <"${_pl_target}")"; then
+          _pl_curr_ck="${_pl_curr_ck%% *}"
+        else
+          _pl_curr_ck=""
+        fi
+        if test "${_pl_curr_ck}" != "${_pl_exp_cksum}"; then
+          _pl_is_mismatch=1
+        fi
+      elif test "${_pl_curr_mtime}" != "${_pl_exp_mtime}" ||
+        test "${_pl_curr_size}" != "${_pl_exp_size}"; then
+        _pl_is_mismatch=1
+      fi
+
+      _pl_curr_sig="${_pl_curr_mtime}:${_pl_curr_size}:${_pl_curr_ck}"
+      _pl_display_cksum="${_pl_curr_ck:-${_pl_curr_mtime}}"
+    else
+      _pl_missing=1
+      _pl_is_mismatch=1
+      _pl_display_cksum="missing"
+    fi
+
+    if test "${_pl_is_mismatch}" -eq 1; then
+      if test "${_pl_mode}" = "halt"; then
+        printf 'shimmer: Integrity mismatch on %s (expected %s, got %s). Halting session.\n' \
+          "${_pl_rel}" "${_pl_expected_sig}" "${_pl_curr_sig:-missing}" >&2
+        printf 'return 1 2>/dev/null || exit 1\n'
+        return 1
+      elif test "${_pl_missing}" -eq 1; then
+        if test "${_pl_mode}" = "skip"; then
+          _pl_skipped="${_pl_skipped}  - ${_pl_rel} (missing: skipped)
+"
+        else
+          _pl_mismatches="${_pl_mismatches}  - ${_pl_rel} (missing: skipped)
+"
+        fi
+      elif test "${_pl_mode}" = "skip"; then
+        _pl_skipped="${_pl_skipped}  - ${_pl_rel} (signature mismatch: skipped)
+"
+      else
+        _pl_mismatches="${_pl_mismatches}  - ${_pl_rel} (checksum changed)
+"
+      fi
+    fi
+
+    if test "${_pl_type}" = "P" && test "${_pl_missing}" -eq 0; then
+      if test "${_pl_mode}" = "skip" && test "${_pl_is_mismatch}" -eq 1; then
+        :
+      else
+        _pl_queue="${_pl_queue}${_pl_rel}	${_pl_target}	${_pl_display_cksum}
+"
+      fi
+    fi
+  done <"${_pl_snapshot}"
+
+  if test -n "${_pl_debug}"; then
+    _pl_t_cksum_end="$(_profile_load__now "${_pl_has_hires}")"
+    _pl_cksum_delta=$((_pl_t_cksum_end - _pl_t_cksum_start))
+    _profile_load__emit_debug_setup "${_pl_has_hires}"
+  fi
+
+  if test -n "${_pl_queue}"; then
+    if printf 'a\n' | sort -V >/dev/null 2>&1; then
+      _pl_sorted_queue="$(printf '%s' "${_pl_queue}" | sort -Vf -t'	' -k1,1)"
+    else
+      _pl_sorted_queue="$(printf '%s' "${_pl_queue}" | sort -f -t'	' -k1,1)"
+    fi
+
+    _pl_seen_targets=""
+    while IFS='	' read -r _pl_rel _pl_target _pl_display_cksum; do
+      test -n "${_pl_rel}" || continue
+      case "
+${_pl_seen_targets}
+" in
+        *"
+${_pl_target}
+"*)
+          continue
+          ;;
+      esac
+      _pl_seen_targets="${_pl_seen_targets}${_pl_target}
+"
+      _profile_load__emit_entry "${_pl_rel}" "${_pl_target}" "${_pl_display_cksum}" "${_pl_debug}"
+    done <<EOF
+${_pl_sorted_queue}
+EOF
+  fi
+
+  if test -n "${_pl_debug}"; then
+    _profile_load__emit_debug_summary "${_pl_cksum_delta}"
+  fi
+
+  if test -n "${_pl_skipped}"; then
+    printf 'shimmer: Integrity mismatch detected; skipped loading:\n%sRun `shimmer cksum` or investigate source changes.\n' "${_pl_skipped}" >&2
+  fi
+  if test -n "${_pl_mismatches}"; then
+    printf 'shimmer: Integrity mismatch detected:\n%sPotential need for research or re-checksumming (run `shimmer cksum`).\n' "${_pl_mismatches}" >&2
+  fi
+
+  return 0
+)
 
 # @name main
 # @brief Main execution entrypoint and operational dispatcher for shimmer.
@@ -2158,11 +2521,18 @@ main() {
   SOURCE__READ_OVERRIDE=""
   opts__normalize "$@" || exit $?
 
-  # Read-only list modes can return immediately without locking
+  # Read-only list and profile-load modes return immediately without locking
   case "${CMD__MODE}" in
     list)
       link__list "${CMD__SOURCE_DIR}" "${CMD__CATEGORIES}"
       return 0
+      ;;
+    profile-load)
+      if profile_load__run "${CMD__STATE_DIR}" "${CMD__PROFILE_FILTERS}"; then
+        return 0
+      else
+        return $?
+      fi
       ;;
     dir)
       if test "${CMD__DIR_ACTION}" = "list"; then
@@ -2210,7 +2580,7 @@ main() {
 
   case "${CMD__MODE}" in
     remove)
-      link__remove "${CMD__SOURCE_DIR}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}"
+      link__remove "${CMD__SOURCE_DIR}" "${CMD__TARGET_DIR}" "${CMD__CATEGORIES}" "${CMD__SOURCE_DIR_EXPLICIT}"
       manifest__compile "${CMD__TARGET_DIR}" "${CMD__SOURCE_DIR}" "${CMD__STATE_DIR}" "${CMD__MAX_CKSUM}"
       ;;
     cksum | snapshot)

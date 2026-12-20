@@ -37,3 +37,18 @@ teardown() {
   [ "$status" -eq 0 ]
   [[ "$output" =~ "~PATH: /usr/bin <-> /bin" ]]
 }
+
+@test "path-delta integrates with profile-load SHIMMER_PROFILE_POST_COMMAND" {
+  cd "${SANDBOX}"
+  export TARGET_DIR="${TEST_DIR}/target"
+  printf 'PATH="%s/extra:${PATH}"\nexport PATH\n' "${TEST_DIR}" > "${SANDBOX}/foo/profile.d/some.lib"
+  ./bin/shimmer apply
+
+  run "${SHIMMER_TEST_SHELL:-sh}" -c '
+    export SHIMMER_MANIFEST_DIR="$1"
+    export SHIMMER_PROFILE_POST_COMMAND="$2"
+    eval "$("$3" profile-load "*foo--some.lib")"
+  ' _ "${XDG_STATE_HOME}/shimmer" "${REPO_ROOT}/lib/debug/path-delta.sh" "${SANDBOX}/bin/shimmer"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"~PATH: +${TEST_DIR}/extra"* ]]
+}

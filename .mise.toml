@@ -2,6 +2,9 @@
 MISE_JOBS = "${MISE_JOBS:-4}"
 SHIMMER_DOCKER_IMAGE = "shimmer-test"
 
+[task_config]
+includes = ["sandbox/tasks.toml"]
+
 [tools]
 apm = "1"
 bats = "1"
@@ -52,23 +55,27 @@ run = '''
 find . \
   \( -name '*.yml' -o -name '*.yaml' \) \
   -not -path './openspec/*' \
+  -not -path './.git/*' \
+  -not -path './.agents/*' \
+  -not -path './apm_modules/*' \
+  -not -path './.serena/project.local.yml' \
   -not -path ./.markdownlint-cli2.yaml \
   -not -path ./apm.lock.yaml \
   -exec yamllint {} +
-shellcheck -s sh bin/shimmer profile.d/load-manifest.sh lib/*.sh scripts/*.sh
+shellcheck -s sh bin/shimmer lib/*.sh scripts/*.sh sandbox/*.sh sandbox/scenarios/*/*.sh
 '''
 
 [tasks.fmt]
 description = "Format shell scripts with shfmt"
-run = "shfmt -ln posix -i 2 -ci -w profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
+run = "shfmt -ln posix -i 2 -ci -w lib/*.sh scripts/*.sh sandbox/*.sh sandbox/scenarios/*/*.sh"
 
 [tasks."lint:fmt"]
 description = "Check shell formatting with shfmt"
-run = "shfmt -ln posix -i 2 -ci -d profile.d/load-manifest.sh lib/*.sh scripts/*.sh"
+run = "shfmt -ln posix -i 2 -ci -d lib/*.sh scripts/*.sh sandbox/*.sh sandbox/scenarios/*/*.sh"
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
-run = "markdownlint-cli2 README.md CONTRIBUTING.md CHANGELOG.md '.github/**/*.md' 'openspec/**/*.md'"
+run = "markdownlint-cli2 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md '.github/**/*.md' 'openspec/**/*.md' 'sandbox/**/*.md'"
 
 [tasks."release:version"]
 description = "Compute next Contract+CalVer release tag"

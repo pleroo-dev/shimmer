@@ -181,8 +181,34 @@ setup() {
   [ "$status" -eq 0 ]
   [[ "$output" =~ "Usage: shimmer" ]]
   [[ "$output" =~ "-V, --version" ]]
+  [[ "$output" =~ "profile-load [FILTER...]" ]]
+  [[ "$output" == *". <(/path/to/shimmer profile-load)"* ]]
+  [[ "$output" == *'eval "$(/path/to/shimmer profile-load)"'* ]]
   [[ "$output" =~ "Session Integrity Modes" ]]
   [[ "$output" =~ "Startup Debugging & Profiling" ]]
+  [[ "$output" != *"auto-update  Re-cksum"* ]]
+}
+
+@test "opts__normalize parses profile-load mode and preserves filter operands verbatim" {
+  mkdir -p "${TEST_DIR}/globdir"
+  touch "${TEST_DIR}/globdir/alias-file"
+  cd "${TEST_DIR}/globdir"
+
+  opts__normalize profile-load 00 '*alias*' 'my file*' foo/bar
+  [ "$CMD__MODE" = "profile-load" ]
+  eval "set -- ${CMD__PROFILE_FILTERS}"
+  [ "$#" -eq 4 ]
+  [ "$1" = "00" ]
+  [ "$2" = "*alias*" ]
+  [ "$3" = "my file*" ]
+  [ "$4" = "foo/bar" ]
+
+  opts__normalize --mode=profile-load --state-dir=/tmp/custom-state 10
+  [ "$CMD__MODE" = "profile-load" ]
+  [ "$CMD__STATE_DIR" = "/tmp/custom-state" ]
+  eval "set -- ${CMD__PROFILE_FILTERS}"
+  [ "$#" -eq 1 ]
+  [ "$1" = "10" ]
 }
 
 @test "opts__show_version prints dev fallback or SHIMMER_VERSION" {
@@ -208,4 +234,17 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$output" = "shimmer 1.202612.0" ]
   [ -z "$stderr" ]
+}
+
+@test "opts__normalize sets CMD__SOURCE_DIR_EXPLICIT only for explicit source overrides" {
+  opts__normalize
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 0 ]
+
+  opts__normalize --source-dir=/tmp/explicit-src
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 1 ]
+  [ "$CMD__SOURCE_DIR" = "/tmp/explicit-src" ]
+
+  SHIMMER_SOURCE_DIR="/tmp/env-src" opts__normalize
+  [ "$CMD__SOURCE_DIR_EXPLICIT" -eq 1 ]
+  [ "$CMD__SOURCE_DIR" = "/tmp/env-src" ]
 }

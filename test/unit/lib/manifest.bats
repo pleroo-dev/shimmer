@@ -46,10 +46,6 @@ teardown() {
   manifest_verify_snapshot "${manifest_dir}/manifest.tsv"
   grep -Fxq "$(printf '#target\t%s' "${TEST_DIR}/target")" "${manifest_dir}/manifest.tsv"
 
-  # Verify load-manifest.sh is excluded
-  run grep "load-manifest.sh" "${manifest_dir}/manifest.tsv"
-  [ "$status" -ne 0 ]
-
   # Verify foo-thang and profile.d scripts are recorded
   expected_pfx="${TEST_DIR##*/}-sandbox"
   run grep "bin/foo-thang" "${manifest_dir}/manifest.tsv"
@@ -91,33 +87,27 @@ teardown() {
   [[ "$compile_stderr" == *"profile.d/foo--some.lib"* ]]
 }
 
-@test "load-manifest.sh skips duplicate real_path entries and unsets seen-target state" {
-  printf 'LOAD_COUNT=$(( ${LOAD_COUNT:-0} + 1 ))\nexport LOAD_COUNT\n' > "${SANDBOX}/foo/profile.d/some.lib"
+@test "manifest__verify_snapshot accepts valid v1 and rejects tampered or legacy manifests" {
   link__apply "${SANDBOX}" "${TEST_DIR}/target" "profile.d"
-
   manifest_dir="${TEST_DIR}/home/.local/state/shimmer"
   manifest__compile "${TEST_DIR}/target" "${SANDBOX}" "${TEST_DIR}/home/.local/state" 1048576
 
-  # Inject a duplicate P row pointing to the same canonical target
-  sig="$(manifest__compute_sig "${SANDBOX}/foo/profile.d/some.lib" 1048576)"
-  manifest_to_legacy "${manifest_dir}/manifest.tsv"
-  printf 'P\t%s\t%s\tprofile.d/99--dup--foo--some.lib\n' "${SANDBOX}/foo/profile.d/some.lib" "${sig}" >> "${manifest_dir}/manifest.tsv"
-  ck="$(cksum "${manifest_dir}/manifest.tsv")"
-  printf '%s\n' "${ck%% *}" > "${manifest_dir}/manifest.cksum"
-
-  run bash -c "
-    export SHIMMER_MANIFEST_DIR='${manifest_dir}'
-    source '${REPO_ROOT}/profile.d/load-manifest.sh'
-    printf 'COUNT=%s;SEEN=%s\n' \"\${LOAD_COUNT}\" \"\${_shimmer_seen_targets:-}\"
-  "
+  snapshot="${TEST_DIR}/snapshot.tsv"
+  run manifest__verify_snapshot "${manifest_dir}/manifest.tsv" "${snapshot}"
   [ "$status" -eq 0 ]
-  [ "$output" = "COUNT=1;SEEN=" ]
+  [ -f "${snapshot}" ]
 
-  # Also verify eval stream mode emits foo/profile.d/some.lib only once
-  run env SHIMMER_MANIFEST_DIR="${manifest_dir}" "${REPO_ROOT}/profile.d/load-manifest.sh"
-  [ "$status" -eq 0 ]
-  eval_count="$(printf '%s\n' "$output" | grep -Fc "${SANDBOX}/foo/profile.d/some.lib")"
-  [ "$eval_count" -eq 1 ]
+  # Tampered payload is rejected
+  cp "${manifest_dir}/manifest.tsv" "${TEST_DIR}/tampered.tsv"
+  printf 'P\t/malicious\t0:0:0\tprofile.d/bad\n' >> "${TEST_DIR}/tampered.tsv"
+  run manifest__verify_snapshot "${TEST_DIR}/tampered.tsv" "${snapshot}"
+  [ "$status" -ne 0 ]
+
+  # Legacy sidecar manifest is rejected
+  cp "${manifest_dir}/manifest.tsv" "${TEST_DIR}/legacy.tsv"
+  manifest_to_legacy "${TEST_DIR}/legacy.tsv"
+  run manifest__verify_snapshot "${TEST_DIR}/legacy.tsv" "${snapshot}"
+  [ "$status" -ne 0 ]
 }
 
 @test "manifest__compute_sig detects GNU stat even when uname reports Darwin" {

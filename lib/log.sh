@@ -1,4 +1,4 @@
-# shellcheck shell=sh disable=SC2034
+# shellcheck shell=sh
 
 # @name log
 # @brief Logging and diagnostic output module for shimmer.

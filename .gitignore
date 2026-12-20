@@ -1,3 +1,6 @@
 
 # APM dependencies
 apm_modules/
+
+# Local lint/tool caches
+.ryl_cache/

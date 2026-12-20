@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+
+FROM docker.io/alganet/shell-versions:all
+
+ARG SHELL_FAMILY=bash
+ARG SHELL_VERSION=latest
+
+COPY bin/shimmer /opt/shimmer/bin/shimmer
+COPY sandbox/resolve-shell.sh /opt/shimmer-sandbox/resolve-shell.sh
+COPY sandbox/entrypoint.sh /opt/shimmer-sandbox/entrypoint.sh
+COPY sandbox/scenarios /opt/shimmer-sandbox/scenarios
+
+RUN set -eu; \
+  chmod +x /opt/shimmer/bin/shimmer /opt/shimmer-sandbox/resolve-shell.sh /opt/shimmer-sandbox/entrypoint.sh; \
+  resolved="$(/opt/shimmer-sandbox/resolve-shell.sh "${SHELL_FAMILY}" "${SHELL_VERSION}")"; \
+  mkdir -p /usr/local/bin; \
+  ln -sf "${resolved}" /usr/local/bin/sandbox-shell; \
+  printf '%s\n' "${resolved}" >/opt/shimmer-sandbox/default-shell
+
+WORKDIR /sandbox
+ENTRYPOINT ["/opt/shimmer-sandbox/entrypoint.sh"]

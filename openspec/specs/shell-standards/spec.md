@@ -132,15 +132,6 @@ All shell scripts SHALL pass ShellCheck linting without unhandled warnings, and 
 - **WHEN** running static analysis across the repository
 - **THEN** ShellCheck SHALL execute with no warnings on production scripts, and any justified suppression SHALL use `# shellcheck disable=SC####` with an inline explanation
 
-### Requirement: API documentation with shdoc
-
-Public functions and library modules SHALL declare structured shdoc annotations to enable automated documentation generation.
-
-#### Scenario: Function documentation annotations
-
-- **WHEN** a public module function is declared in a library
-- **THEN** it SHALL include `@description`, `@arg`, and `@return` shdoc docstring comments parsable by shdoc
-
 ### Requirement: Automated testing structure with Bats-core
 
 Automated behavioral and unit testing SHALL use Bats-core as the standard test framework (rejecting dormant alternatives like shunit2), maintaining a 1:1 file coupling with tested scripts.

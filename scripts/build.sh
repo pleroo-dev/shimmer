@@ -63,7 +63,7 @@ trap 'rm -f "${TMP_BIN}"' EXIT INT TERM HUP
 
 cat <<HEADER_EOF >"${TMP_BIN}"
 #!/usr/bin/env sh
-# shellcheck disable=SC2034,SC2004
+# shellcheck disable=SC2034,SC2004,SC2016
 set -eu
 
 readonly SHIMMER_VERSION='${SHIMMER_VERSION}'
@@ -74,7 +74,7 @@ readonly SHIMMER_VERSION='${SHIMMER_VERSION}'
 HEADER_EOF
 
 # Concatenate library modules
-for mod in log lock source refactor opts link manifest main; do
+for mod in log lock source refactor opts link manifest profile_load main; do
   mod_path="${REPO_ROOT}/lib/${mod}.sh"
   if test -f "${mod_path}"; then
     awk '
