@@ -108,6 +108,7 @@ docker run --rm \
   --env SHIMMER_HOST_ARCH="$(uname -m)" \
   --env GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
   --env RUNNER_NAME="${RUNNER_NAME:-}" \
+  --env MISE_AUTO_INSTALL=0 \
   --entrypoint /bin/sh \
   --volume "${PWD}:/workspace" -w /workspace "${SHIMMER_DOCKER_IMAGE:-shimmer-test}" \
   scripts/describe-runner.sh

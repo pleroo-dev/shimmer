@@ -56,6 +56,7 @@ if test -n "${FAMILY}"; then
     --env RUNNER_NAME="${RUNNER_NAME:-}" \
     --env SHIMMER_SHELL_COMPARE="${COMPARE_SHELL}" \
     --env MISE_YES=1 \
+    --env MISE_AUTO_INSTALL=0 \
     --volume "${PWD}:/workspace" -w /workspace "${IMAGE_TAG}" \
     /usr/local/bin/mise run --skip-deps test "${FAMILY}"
 else
@@ -64,6 +65,7 @@ else
     --env GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
     --env RUNNER_NAME="${RUNNER_NAME:-}" \
     --env MISE_YES=1 \
+    --env MISE_AUTO_INSTALL=0 \
     --volume "${PWD}:/workspace" -w /workspace "${IMAGE_TAG}" \
     --compare "${COMPARE_SHELL}" \
     --match "${MATCH_PATTERN}" \

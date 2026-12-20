@@ -23,13 +23,14 @@ RUN ln -vsf "$(find /opt/bash_5.3* -name bash | sort -Vr | head -n 1)" /bin/bash
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 RUN <<##-END-RUN
+set -e
 
 # document current version
 mise --version |
   grep -v _
 
 # Cache tools inside the image
-mise install --yes
+mise install --yes bats
 
 # Narrow available shells
 /tmp/curate-shell-manifest.sh &&
