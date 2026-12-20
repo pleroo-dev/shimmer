@@ -14,6 +14,30 @@ Package sources are resolved from `${XDG_CONFIG_HOME:-~/.config}/shimmer/sources
 source repositories can be registered, each with configurable sequence numbers and
 namespace prefixes (defaulting to `<parent>-<source_basename>` when omitted).
 
+## Installation
+
+### From a GitHub Release
+
+Download `bin/shimmer`, `profile.d/load-manifest.sh`, and `SHA256SUMS` from the
+[latest release](https://github.com/pleroo-dev/shimmer/releases/latest), verify
+their checksums, and place them in your target prefix:
+
+```sh
+sha256sum -c SHA256SUMS
+install -m 0755 bin/shimmer "${HOME}/.local/bin/shimmer"
+install -m 0644 profile.d/load-manifest.sh "${HOME}/.local/profile.d/shimmer--load-manifest.sh"
+```
+
+### From Git (Self-Hosting)
+
+Clone the repository and register it so `shimmer` links both itself and the
+startup loader into `${HOME}/.local`:
+
+```sh
+git clone https://github.com/pleroo-dev/shimmer.git
+./shimmer/bin/shimmer dir add ./shimmer
+```
+
 ## Source Directory Management
 
 Manage persistent source directories with `shimmer dir` subcommands:

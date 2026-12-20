@@ -178,7 +178,7 @@ initial_prompt: |
   the standalone bundled executable bin/shimmer via `mise run build` (do not
   hand-edit bin/shimmer). Validate all changes with `mise run ci` (shellcheck
   -s sh, shfmt -ln posix -i 2 -ci, markdownlint-cli2, bats, and openspec
-  validate)."
+  validate).
 
 # time budget (seconds) per tool call for the retrieval of additional symbol information
 # such as docstrings or parameter information.

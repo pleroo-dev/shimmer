@@ -303,7 +303,8 @@ _source__queue_entry() {
   if test -n "${_sa_seq}"; then
     case "${_sa_seq}" in
       *[!0-9]*)
-        log__err "Invalid source sequence: ${_sa_seq}"; return 1
+        log__err "Invalid source sequence: ${_sa_seq}"
+        return 1
         ;;
     esac
   fi
@@ -361,7 +362,8 @@ EOF
         case "${_sa_operand}" in
           path=* | p=*) _sa_path="${_sa_operand#*=}" ;;
           *=*)
-            log__err "Unknown attribute: ${_sa_operand}"; return 1
+            log__err "Unknown attribute: ${_sa_operand}"
+            return 1
             ;;
           *) _sa_path="${_sa_operand}" ;;
         esac
@@ -797,7 +799,7 @@ opts__parse() {
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
         case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor) ;;
-          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
+        *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
         esac
         OPT_MODE="${OPTARG}"
         shift

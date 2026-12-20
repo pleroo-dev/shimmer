@@ -138,7 +138,7 @@ opts__parse() {
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
         case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor) ;;
-          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
+        *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
         esac
         OPT_MODE="${OPTARG}"
         shift

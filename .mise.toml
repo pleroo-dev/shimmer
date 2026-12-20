@@ -52,6 +52,10 @@ run = '''
 find . \
   \( -name '*.yml' -o -name '*.yaml' \) \
   -not -path './openspec/*' \
+  -not -path './.git/*' \
+  -not -path './.agents/*' \
+  -not -path './apm_modules/*' \
+  -not -path './.serena/project.local.yml' \
   -not -path ./.markdownlint-cli2.yaml \
   -not -path ./apm.lock.yaml \
   -exec yamllint {} +
@@ -68,7 +72,7 @@ run = "shfmt -ln posix -i 2 -ci -d profile.d/load-manifest.sh lib/*.sh scripts/*
 
 [tasks."lint:md"]
 description = "Lint markdown documentation"
-run = "markdownlint-cli2 README.md CONTRIBUTING.md CHANGELOG.md '.github/**/*.md' 'openspec/**/*.md'"
+run = "markdownlint-cli2 README.md CONTRIBUTING.md CHANGELOG.md SECURITY.md '.github/**/*.md' 'openspec/**/*.md'"
 
 [tasks."release:version"]
 description = "Compute next Contract+CalVer release tag"

@@ -85,7 +85,7 @@ jobs:
             Automated Release PR for `${{ steps.prep.outputs.tag }}`.
 
             Review the drafted `CHANGELOG.md` entry and contract version bump before merging.
-            Merging this PR runs `mise run ci:all, creates annotated tag `${{ steps.prep.outputs.tag }}`,
+            Merging this PR runs `mise run ci:all`, creates annotated tag `${{ steps.prep.outputs.tag }}`,
             and publishes the GitHub Release with `bin/shimmer`, `profile.d/load-manifest.sh`, and `SHA256SUMS`.
 
   publish-release:
