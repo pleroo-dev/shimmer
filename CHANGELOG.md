@@ -6,6 +6,20 @@ Versioning uses SemVer 2.0-compatible Contract+CalVer (`v<CONTRACT>.<YYYYMM>.<N>
 
 <!-- next-header -->
 
+## [v2.202612.0] - 2026-12-20
+
+### Breaking Changes
+
+- Replace the standalone loader with shimmer profile-load (#4)
+
+### Fixed
+
+- **release:** Automate version bumps (#5)
+
+### Maintenance
+
+- Bump version
+
 ## [v1.202612.0] - 2026-12-20
 
 ### Added
