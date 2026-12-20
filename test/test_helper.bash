@@ -24,10 +24,6 @@ common_setup() {
     cp "${REPO_ROOT}/bin/shimmer" "${SANDBOX}/bin/shimmer"
     chmod +x "${SANDBOX}/bin/shimmer"
   fi
-  if [ -f "${REPO_ROOT}/profile.d/load-manifest.sh" ]; then
-    cp "${REPO_ROOT}/profile.d/load-manifest.sh" "${SANDBOX}/profile.d/load-manifest.sh"
-    chmod +x "${SANDBOX}/profile.d/load-manifest.sh"
-  fi
 
   # Create packages
   mkdir -p "${SANDBOX}/foo/bin" "${SANDBOX}/foo/profile.d"

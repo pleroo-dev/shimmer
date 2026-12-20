@@ -400,17 +400,13 @@ _link__plan_category() {
     test -n "${_p}" || continue
 
     if test "${_pc_cat}" = "profile.d"; then
-      if test "${_b}" = "load-manifest.sh"; then
-        _link_name="shimmer--load-manifest.sh"
+      _seq_clean="${_seq#"${_seq%%[!0]*}"}"
+      _seq_clean="${_seq_clean:-0}"
+      _padded_seq="$(printf "%0${_pad_width}d" "${_seq_clean}")"
+      if test "${_is_root}" = "1"; then
+        _link_name="${_padded_seq}--${_pfx}--${_b}"
       else
-        _seq_clean="${_seq#"${_seq%%[!0]*}"}"
-        _seq_clean="${_seq_clean:-0}"
-        _padded_seq="$(printf "%0${_pad_width}d" "${_seq_clean}")"
-        if test "${_is_root}" = "1"; then
-          _link_name="${_padded_seq}--${_pfx}--${_b}"
-        else
-          _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
-        fi
+        _link_name="${_padded_seq}--${_pfx}--${_p}--${_b}"
       fi
     elif test "${_custom}" = "1" && test "${_is_root}" != "1"; then
       _link_name="${_pfx}--${_p}--${_b}"

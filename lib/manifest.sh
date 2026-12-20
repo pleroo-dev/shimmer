@@ -9,7 +9,6 @@ MANIFEST__STAT_FLAG="${SHIMMER_STAT_FLAG:-}"
 MANIFEST__STAT_FMT="${SHIMMER_STAT_FMT:-}"
 _MANIFEST__META=""
 
-# SYNC CONTRACT: Keep stat flag probing and numeric validation in sync with _shimmer_stat_meta in profile.d/load-manifest.sh.
 # @description Extracts validated <mtime>:<size> metadata for a target file into _MANIFEST__META.
 # @arg $1 string Path to target file
 # @return 0 on valid single-line numeric metadata, 1 otherwise
@@ -111,19 +110,32 @@ manifest__publish() (
   } >"${_mp_tmp}" && mv -f "${_mp_tmp}" "${_mp_file}"
 )
 
-# SYNC CONTRACT: Keep manifest v1 header verification in sync with _shimmer_capture in profile.d/load-manifest.sh.
+# @description Copies a manifest into a snapshot file and verifies its v1 header and checksum.
+# @arg $1 string Path to manifest.tsv
+# @arg $2 string Path to destination snapshot file
+# @return 0 on valid #shimmer-manifest-v1 snapshot, 1 otherwise
+manifest__verify_snapshot() {
+  _mvs_src="${1:-}"
+  _mvs_dst="${2:-}"
+  test -f "${_mvs_src}" || return 1
+  cat "${_mvs_src}" >"${_mvs_dst}" || return 1
+  IFS= read -r _mvs_header <"${_mvs_dst}" || return 1
+  case "${_mvs_header}" in '#shimmer-manifest-v1	'*) ;; *) return 1 ;; esac
+  _mvs_ck="$(tail -n +2 "${_mvs_dst}" | cksum)" || return 1
+  test "${_mvs_header#*'	'}" = "${_mvs_ck%% *}" || return 1
+  test "$(sed -n '2p' "${_mvs_dst}")" = '#type	real_path	spec_data	link_path' || return 1
+  _mvs_binding="$(sed -n '3p' "${_mvs_dst}")" || return 1
+  case "${_mvs_binding}" in '#target	'*) ;; *) return 1 ;; esac
+  return 0
+}
+
 # @description Emits prior link and target pairs only from a verified, target-bound snapshot.
 manifest__ownership() (
   _mo_file="${SHIMMER_MANIFEST_DIR:-${CMD__STATE_DIR:-${XDG_STATE_HOME:-${HOME}/.local/state}}/shimmer}/manifest.tsv"
   test -f "${_mo_file}" || return 0
   _mo_snapshot="$(mktemp "${TMPDIR:-/tmp}/shimmer-ownership.XXXXXX")" || return 1
   trap 'rm -f "${_mo_snapshot}"' EXIT
-  cat "${_mo_file}" >"${_mo_snapshot}" || return 1
-  IFS= read -r _mo_header <"${_mo_snapshot}" || return 0
-  case "${_mo_header}" in '#shimmer-manifest-v1	'*) ;; *) return 0 ;; esac
-  _mo_ck="$(tail -n +2 "${_mo_snapshot}" | cksum)" || return 1
-  test "${_mo_header#*'	'}" = "${_mo_ck%% *}" || return 0
-  test "$(sed -n '2p' "${_mo_snapshot}")" = '#type	real_path	spec_data	link_path' || return 0
+  manifest__verify_snapshot "${_mo_file}" "${_mo_snapshot}" || return 0
   test "$(sed -n '3p' "${_mo_snapshot}")" = "#target	$1" || return 0
   awk -F '\t' '($1 == "P" || $1 == "B") && NF == 4 { print $4 "\t" $2 }' "${_mo_snapshot}"
 )
@@ -171,9 +183,6 @@ manifest__compile() {
     _cat_items=""
     for _item in "${_cat_dir}"/*; do
       test -L "${_item}" || continue
-      case "${_item}" in
-        */load-manifest.sh | *--load-manifest.sh) continue ;;
-      esac
 
       link__is_owned "${_item}" "${_known_sources}" || continue
       _real_tgt="$(realpath "${_item}" 2>/dev/null || readlink "${_item}" 2>/dev/null || printf '%s' "${_item}")"

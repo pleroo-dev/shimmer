@@ -5,7 +5,6 @@
 
 LOCK__HELD=""
 
-# SYNC CONTRACT: Keep lock path and .guard creation protocol in sync with _shimmer_publish in profile.d/load-manifest.sh.
 _lock__guard() (
   if test -e "$1" || test -L "$1"; then return 1; fi
   umask 077

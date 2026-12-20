@@ -12,9 +12,9 @@ setup() {
 /opt/bash_5.3.20/bin/bash
 /opt/dash_0.5.11.5/bin/dash
 /opt/dash_0.5.12/bin/dash
-/opt/ksh_1.0.8/bin/ksh
 /opt/ksh_1.0.10/bin/ksh
 /opt/zsh_5.8.1/bin/zsh
+/opt/ksh_1.0.8/bin/ksh
 /opt/zsh_5.9.2/bin/zsh
 EOF
 }

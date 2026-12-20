@@ -9,6 +9,7 @@ CMD__MODE=""
 CMD__DIR_ACTION=""
 CMD__DIR_ARGS=""
 CMD__DIR_REST=""
+CMD__PROFILE_FILTERS=""
 CMD__SOURCE_DIR=""
 CMD__SOURCE_DIR_EXPLICIT=0
 CMD__TARGET_DIR=""
@@ -32,6 +33,10 @@ Commands:
   cksum                Compile session manifest without modifying links.
   remove               Prune symlinks owned by configured sources (aliases: rm, r).
   list                 Show configured sources and package directories (aliases: ls, l).
+  profile-load [FILTER...]
+                       Verify session manifest and emit POSIX profile sourcing
+                       statements. Plain filters match prefixes; glob filters
+                       (*, ?, [) match profile link basenames verbatim.
   refactor             Build relative symlink overlay for external directories.
                        Accepts --as=<name>, --bin=<files...>, --profile=<files...>.
   dir add <path>...    Register persistent source directory in sources.list.
@@ -40,7 +45,8 @@ Commands:
   dir list             List configured source directories (alias to shimmer list).
 
 Options:
-  --mode=<mode>        Operation mode: apply, cksum, remove, list, refactor, or dir.
+  --mode=<mode>        Operation mode: apply, cksum, remove, list, profile-load,
+                       refactor, or dir.
   --source-dir=<path>  Root directory containing package subtrees.
                        (Default: auto-resolved via sources.list or bin/..)
   --target-dir=<path>  Destination root prefix where links are created.
@@ -62,17 +68,19 @@ Positional Arguments:
 Session Manifest & Shell Startup:
   `shimmer` compiles a tamper-evident session manifest at:
     ${SHIMMER_MANIFEST_DIR:-<state-dir>/shimmer}/manifest.tsv
-  The checksum is embedded. Upgrade the startup loader before writing this
-  format. The upgraded loader can still read legacy manifest.cksum pairs.
-  Restore or regenerate a legacy pair before using an older loader again.
+  Source it in your shell startup file:
+    . <(/path/to/shimmer profile-load)          # Bash 4+, Zsh, ksh93
+    eval "$(/path/to/shimmer profile-load)"     # POSIX sh, dash, mksh, yash, Bash 3.2
+  Quote wildcard filter arguments (e.g. '*alias*') so the calling shell does
+  not expand them before shimmer receives them.
+  Only embedded-checksum `#shimmer-manifest-v1` manifests are accepted; run
+  `shimmer cksum` to regenerate legacy sidecar manifests.
 
 Session Integrity Modes (Env: SHIMMER_INTEGRITY_MODE):
   halt         Abort session sourcing immediately on any cksum mismatch.
   skip         Skip loading modified scripts; load verified scripts.
   warn         Load scripts anyway and display warning summary (default).
-  auto-update  Re-cksum modified files and update manifest.tsv on load.
-               (Requires interactive TTY or SHIMMER_CI=1; otherwise
-               degrades to 'warn' to prevent silent cksum laundering)
+  (Retired `auto-update` emits a stderr warning and degrades to `warn`.)
 
 Startup Debugging & Profiling (Env: SHIMMER_DEBUG_MODE):
   timed     Print single-line timing telemetry for each sourced script:
@@ -90,6 +98,8 @@ Examples:
   shimmer remove                  # Remove all links owned by this repository
   shimmer remove bin              # Remove only bin links
   shimmer cksum                   # Recompile manifest.tsv without modifying links
+  shimmer profile-load            # Emit sourcing statements for verified profiles
+  shimmer profile-load 00 '*alias*' # Filter profiles by prefix or glob
   shimmer --target-dir=/opt/tools # Link into custom target prefix
 HELP_EOF
 }
@@ -138,8 +148,8 @@ opts__parse() {
       '-m' | '--mode')
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
-        case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor) ;;
-          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor" "$1" && break ;;
+        case ${OPTARG} in apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor | profile-load) ;;
+          *) set "pattern:apply | cksum | snapshot | remove | rm | r | list | ls | l | dir | refactor | profile-load" "$1" && break ;;
         esac
         OPT_MODE="${OPTARG}"
         shift
@@ -272,6 +282,7 @@ opts__normalize() {
   CMD__DIR_ACTION=""
   CMD__DIR_ARGS=""
   CMD__DIR_REST=""
+  CMD__PROFILE_FILTERS=""
   CMD__REFACTOR_AS=""
   CMD__REFACTOR_BIN=""
   CMD__REFACTOR_PROFILE=""
@@ -280,7 +291,7 @@ opts__normalize() {
   _leading_mode=""
   if test $# -gt 0; then
     case "$1" in
-      apply | cksum | snapshot | remove | rm | r | list | ls | l | refactor)
+      apply | cksum | snapshot | remove | rm | r | list | ls | l | refactor | profile-load)
         _leading_mode="$1"
         shift
         ;;
@@ -306,6 +317,7 @@ opts__normalize() {
     remove | rm | r) CMD__MODE="remove" ;;
     cksum | snapshot) CMD__MODE="cksum" ;;
     list | ls | l) CMD__MODE="list" ;;
+    profile-load) CMD__MODE="profile-load" ;;
     refactor) CMD__MODE="refactor" ;;
     dir)
       if test -z "${CMD__DIR_ACTION}"; then
@@ -332,6 +344,16 @@ opts__normalize() {
     while test $# -gt 0; do
       _escaped="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
       CMD__DIR_REST="${CMD__DIR_REST:+${CMD__DIR_REST} }'${_escaped}'"
+      shift
+    done
+  fi
+
+  # If profile-load mode, collect filter operands verbatim without globbing
+  if test "${CMD__MODE}" = "profile-load"; then
+    CMD__PROFILE_FILTERS=""
+    while test $# -gt 0; do
+      _escaped="$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+      CMD__PROFILE_FILTERS="${CMD__PROFILE_FILTERS:+${CMD__PROFILE_FILTERS} }'${_escaped}'"
       shift
     done
   fi
@@ -423,8 +445,8 @@ opts__normalize() {
     esac
   fi
 
-  # Categories resolution (if not in dir or refactor mode)
-  if test "${CMD__MODE}" != "dir" && test "${CMD__MODE}" != "refactor"; then
+  # Categories resolution (if not in dir, refactor, or profile-load mode)
+  if test "${CMD__MODE}" != "dir" && test "${CMD__MODE}" != "refactor" && test "${CMD__MODE}" != "profile-load"; then
     # Check for bare positional directory arguments
     for _arg in "$@"; do
       case "${_arg}" in

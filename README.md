@@ -22,15 +22,34 @@ package subtrees into standard destination prefixes (such as `${HOME}/.local`).
 
 ### From a GitHub Release
 
-Download `bin/shimmer`, `profile.d/load-manifest.sh`, and `SHA256SUMS` from the
+Download `bin/shimmer` and `SHA256SUMS` from the
 [latest release](https://github.com/pleroo-dev/shimmer/releases/latest), verify
 checksums, and install:
 
 ```sh
 sha256sum -c SHA256SUMS
-install -m 0755 bin/shimmer "${HOME}/.local/bin/shimmer"
-install -m 0644 profile.d/load-manifest.sh "${HOME}/.local/profile.d/shimmer--load-manifest.sh"
+install -m 0755 \
+  bin/shimmer \
+  ~/.local/bin/shimmer
 ```
+
+### Shell Startup (v2)
+
+Add `profile-load` to your shell startup file:
+
+```sh
+# Bash 4+, Zsh, ksh93:
+. <(~/.local/bin/shimmer profile-load)
+
+# POSIX sh, dash, mksh, yash, macOS Bash 3.2:
+eval "$(~/.local/bin/shimmer profile-load)"
+```
+
+> **Upgrading from v1?** Replace any `. ~/.local/profile.d/shimmer--load-manifest.sh`
+> line with the snippet above. Self-hosted installs prune the old symlink on the
+> next `shimmer apply`. Run `shimmer cksum` once if upgrading from a pre-v1
+> sidecar manifest (`manifest.cksum`). `SHIMMER_INTEGRITY_MODE=auto-update` is
+> retired in v2 (degrades to `warn` with a stderr notice).
 
 ### From Git (Self-Hosting)
 
@@ -44,6 +63,8 @@ git clone https://github.com/pleroo-dev/shimmer.git
 ```sh
 shimmer dir add ~/dotfiles sequence=10 prefix=home
 shimmer apply
+shimmer profile-load
+shimmer profile-load 00 '*alias*'
 shimmer refactor --as=iterm-utils --bin=/Applications/iTerm.app/Contents/Resources/utilities
 shimmer list
 shimmer cksum

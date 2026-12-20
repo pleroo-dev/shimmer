@@ -29,8 +29,7 @@ teardown() {
   expected_pfx="${TEST_DIR##*/}-sandbox"
   # Unique binary foo-thang should link as bare name under default prefix
   [ -L "${TEST_DIR}/target/bin/foo-thang" ]
-  # profile.d files link as {padded_seq}--{prefix}--{pkg}--{basename}, with load-manifest.sh exempt
-  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  # profile.d files link as {padded_seq}--{prefix}--{pkg}--{basename}
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--foo--some.lib" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--bar--some.lib" ]
   [ -L "${TEST_DIR}/target/profile.d/50--${expected_pfx}--zee--some.lib" ]
@@ -164,16 +163,19 @@ EOF
   [ ! -L "${TEST_DIR}/target/profile.d/50--${mid_pfx}--pkgB--env.sh" ]
 }
 
-@test "link__apply omits redundant package for root-level profile.d and exempts load-manifest.sh" {
+@test "link__apply omits redundant package for root-level profile.d and applies normal naming to load-manifest.sh" {
   source "${REPO_ROOT}/lib/source.sh"
   sources_file="${XDG_CONFIG_HOME}/shimmer/sources.list"
-  mkdir -p "${XDG_CONFIG_HOME}/shimmer"
+  mkdir -p "${XDG_CONFIG_HOME}/shimmer" "${TEST_DIR}/target/profile.d"
 
   overlay_dir="${TEST_DIR}/iterm-utils"
   same_name_root="${TEST_DIR}/myroot"
   mkdir -p "${overlay_dir}/profile.d" "${overlay_dir}/bin" "${same_name_root}/myroot/profile.d" "${same_name_root}/bin"
   touch "${overlay_dir}/profile.d/iterm2.sh" "${overlay_dir}/profile.d/load-manifest.sh" "${overlay_dir}/bin/imgcat"
   touch "${same_name_root}/myroot/profile.d/sub.sh" "${same_name_root}/bin/barecmd"
+
+  # Simulate stale legacy loader symlink owned by a configured source
+  ln -s "../../iterm-utils/profile.d/load-manifest.sh" "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh"
 
   cat <<EOF >"${sources_file}"
 [sources]
@@ -185,10 +187,11 @@ EOF
   run link__apply "" "${TEST_DIR}/target" "bin profile.d"
   [ "$status" -eq 0 ]
 
-  # Root-level profile.d omits package; load-manifest.sh is exempt
+  # Root-level profile.d omits package; load-manifest.sh uses standard namespacing and stale legacy link is pruned
   [ -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm2.sh" ]
   [ ! -L "${TEST_DIR}/target/profile.d/20--iterm-utils--iterm-utils--iterm2.sh" ]
-  [ -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
+  [ -L "${TEST_DIR}/target/profile.d/20--iterm-utils--load-manifest.sh" ]
+  [ ! -L "${TEST_DIR}/target/profile.d/shimmer--load-manifest.sh" ]
 
   # Sub-package sharing root basename still retains its package segment
   [ -L "${TEST_DIR}/target/profile.d/50--${root_pfx}--myroot--sub.sh" ]

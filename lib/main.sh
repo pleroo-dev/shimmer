@@ -121,11 +121,18 @@ main() {
   SOURCE__READ_OVERRIDE=""
   opts__normalize "$@" || exit $?
 
-  # Read-only list modes can return immediately without locking
+  # Read-only list and profile-load modes return immediately without locking
   case "${CMD__MODE}" in
     list)
       link__list "${CMD__SOURCE_DIR}" "${CMD__CATEGORIES}"
       return 0
+      ;;
+    profile-load)
+      if profile_load__run "${CMD__STATE_DIR}" "${CMD__PROFILE_FILTERS}"; then
+        return 0
+      else
+        return $?
+      fi
       ;;
     dir)
       if test "${CMD__DIR_ACTION}" = "list"; then

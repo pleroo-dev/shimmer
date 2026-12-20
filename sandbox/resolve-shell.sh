@@ -15,6 +15,7 @@ EOF
 }
 
 list_shells() {
+  # BusyBox accepts -V globally, but not as a key modifier.
   awk -F/ '
     $0 ~ /^\/opt\/[^_]+_[^\/]+\/bin\/[^\/]+$/ {
       entry = $3
@@ -25,7 +26,7 @@ list_shells() {
         print fam "\t" ver "\t" $0
       }
     }
-  ' "${MANIFEST}" | sort -t '	' -k1,1 -k2,2V | awk -F '\t' '
+  ' "${MANIFEST}" | sort -V -t '	' -k1,1 -k2,2 | awk -F '\t' '
     $1 != prev {
       if (prev != "") printf "\n"
       printf "%s:", $1

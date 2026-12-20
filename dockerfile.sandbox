@@ -6,7 +6,6 @@ ARG SHELL_FAMILY=bash
 ARG SHELL_VERSION=latest
 
 COPY bin/shimmer /opt/shimmer/bin/shimmer
-COPY profile.d/load-manifest.sh /opt/shimmer/profile.d/load-manifest.sh
 COPY sandbox/resolve-shell.sh /opt/shimmer-sandbox/resolve-shell.sh
 COPY sandbox/entrypoint.sh /opt/shimmer-sandbox/entrypoint.sh
 COPY sandbox/scenarios /opt/shimmer-sandbox/scenarios
