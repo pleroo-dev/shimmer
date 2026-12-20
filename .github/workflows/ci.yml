@@ -14,6 +14,8 @@ on:
       - edited
       - synchronize
       - reopened
+      - labeled
+      - unlabeled
 
 jobs:
   pr-title:
@@ -45,5 +47,47 @@ jobs:
 
       - name: Run CI verification suite
         run: mise run ci
+
+  release-check:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      (contains(github.event.pull_request.labels.*.name, 'release') ||
+      startsWith(github.event.pull_request.title, 'chore(release): '))
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release candidate and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup mise
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install: true
+
+      - name: Validate release version and artifacts
+        env:
+          MAINLINE: ${{ github.event.pull_request.base.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          metadata="$(printf '%s\n' "${PR_BODY}" | awk '
+            /^<!-- shimmer-release-breaking:/ { sub(/\r$/, ""); print }
+          ')"
+          set -- --mainline "${MAINLINE}" --title "${PR_TITLE}"
+          case "${metadata}" in
+            '<!-- shimmer-release-breaking: false -->') ;;
+            '<!-- shimmer-release-breaking: true -->') set -- "$@" --breaking ;;
+            *)
+              printf 'Error: missing or invalid breaking override metadata; regenerate the Release PR.\n' >&2
+              exit 1
+              ;;
+          esac
+          mise run release:check -- "$@"
 
 ...

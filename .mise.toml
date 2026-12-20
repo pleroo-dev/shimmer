@@ -85,6 +85,10 @@ run = "scripts/next-version.sh"
 description = "Preview unreleased changelog entries with git-cliff"
 run = "git-cliff --unreleased --strip header"
 
+[tasks."release:check"]
+description = "Check a prepared Release PR against mainline release history"
+run = "scripts/release-check.sh"
+
 [tasks.ci]
 description = "Run full continuous integration verification suite"
 depends = ["lint", "lint:fmt", "lint:md"]

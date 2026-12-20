@@ -9,9 +9,9 @@ and provides startup debug telemetry.
 
 ## Requirements
 
-### Requirement: Session Manifest Compilation
+### Requirement: Manifest Snapshot Compilation
 
-`shimmer` SHALL publish `manifest.tsv` in the selected manifest directory. Its payload SHALL record the canonical install target and canonical paths with `mtime:size:[checksum]` signatures for managed `bin` executables and `profile.d` scripts, excluding the loader. Profiles SHALL be scanned in `sort -Vf` order (`sort -f` if unavailable); duplicate profile targets SHALL be reported and omitted.
+`shimmer` SHALL publish `manifest.tsv` in the selected manifest directory recording the canonical install target and canonical paths with `mtime:size:[checksum]` signatures for managed `bin` executables and `profile.d` scripts. Profiles SHALL be scanned in `sort -Vf` order (`sort -f` if unavailable); duplicate profile targets SHALL be reported and omitted.
 
 #### Scenario: Compiling manifest after linking
 - **WHEN** `shimmer --mode=apply` or `shimmer --mode=cksum` completes
@@ -20,10 +20,6 @@ and provides startup debug telemetry.
 #### Scenario: Bypassing checksum for large files
 - **WHEN** a target file's size exceeds `--max-cksum`
 - **THEN** its signature is `mtime:size:` with the checksum omitted
-
-#### Scenario: Excluding loader script from manifest
-- **WHEN** package category scanning discovers `load-manifest.sh`
-- **THEN** it is excluded from the manifest payload
 
 #### Scenario: Manifest commented header row
 - **WHEN** a new-format manifest is generated
@@ -34,45 +30,65 @@ and provides startup debug telemetry.
 - **WHEN** two profile links point to the same canonical file
 - **THEN** the first sorted link is recorded and stderr identifies the omitted link and target
 
-### Requirement: Manifest Self-Integrity Verification
+### Requirement: Embedded Manifest Self-Integrity Verification
 
-New manifests SHALL embed a version and payload checksum in `manifest.tsv`. The loader MUST verify the same snapshot it interprets, using the embedded checksum for the new format or `manifest.cksum` for an existing legacy pair. A malformed or unsupported new format MUST NOT fall back to the sidecar. Failed verification MUST halt startup before loading scripts in every integrity mode.
+Manifests SHALL use the `#shimmer-manifest-v1` header embedding a payload checksum. `shimmer profile-load` MUST verify the snapshot it interprets before evaluating entries and SHALL NOT accept legacy `manifest.cksum` or `manifest.hash` sidecars. Verification failure MUST halt before emitting sourcing statements; a missing `manifest.tsv` SHALL succeed silently.
 
 #### Scenario: Clean self-integrity check
-- **WHEN** a supported snapshot matches its embedded checksum, or a legacy manifest matches its sidecar
-- **THEN** the loader proceeds to downstream validation and sourcing
+- **WHEN** a `#shimmer-manifest-v1` snapshot matches its embedded checksum
+- **THEN** `shimmer profile-load` proceeds to entry verification and stream emission
 
 #### Scenario: Tamper detected on manifest
-- **WHEN** the manifest payload does not match its expected checksum
-- **THEN** the loader reports an error and halts before sourcing any profiles
+- **WHEN** the manifest payload does not match its embedded checksum
+- **THEN** `shimmer profile-load` reports an error to stderr, emits a failure return statement on stdout, and exits non-zero without emitting any profile sourcing statements
 
-#### Scenario: Invalid new-format manifest and leftover sidecar
-- **WHEN** a new-format manifest is invalid but an old sidecar still exists
-- **THEN** the loader reports failure without attempting legacy fallback
+#### Scenario: Rejecting legacy sidecar manifests
+- **WHEN** the selected manifest directory contains a legacy manifest without the `#shimmer-manifest-v1` header, even when `manifest.cksum` or `manifest.hash` exists
+- **THEN** `shimmer profile-load` rejects the manifest with an integrity tamper error and directs the user to regenerate it with `shimmer cksum`
 
-#### Scenario: Loader migrates a legacy pair
-- **WHEN** an authorized loader publishes an update based on a legacy pair
-- **THEN** the new snapshot is explicitly unbound and cannot establish link ownership until a CLI writer publishes a target-bound snapshot
+#### Scenario: Missing manifest on fresh install
+- **WHEN** `manifest.tsv` does not exist in the selected manifest directory
+- **THEN** `shimmer profile-load` emits nothing on stdout or stderr and exits 0
+
+### Requirement: Filtered Profile Loading
+
+`shimmer profile-load` SHALL accept zero or more positional filters matched against each profile link basename (stripping `profile.d/`). Plain filters match as prefixes, filters with glob metacharacters (`*`, `?`, `[`) match as POSIX globs, and multiple filters combine with OR in natural `link_path` order with per-entry checks scoped to matched `P` entries.
+
+#### Scenario: Prefix matching without glob metacharacters
+- **WHEN** `shimmer profile-load 00` runs with profiles `00--home--foo--env.sh` and `50--home--pkg--port8000.sh`
+- **THEN** only `00--home--foo--env.sh` is verified and emitted
+
+#### Scenario: Glob pattern matching
+- **WHEN** `shimmer profile-load '*alias*'` runs with profiles `00--home--foo--aliases.sh` and `50--home--foo--env.sh`
+- **THEN** only `00--home--foo--aliases.sh` is verified and emitted
+
+#### Scenario: Combining multiple filters with logical OR
+- **WHEN** `shimmer profile-load 00 '*alias*'` runs
+- **THEN** profiles matching either filter are emitted once each in natural `link_path` order
+
+#### Scenario: Scoping verification to matched entries
+- **WHEN** `shimmer profile-load 00` runs in `halt` mode while an unmatched `50--home--pkg--broken.sh` script or `bin/` file has a mismatch
+- **THEN** manifest self-integrity is still verified, and the command succeeds emitting only matched `00` profiles
 
 ### Requirement: Session Startup Integrity Enforcement
 
-The loader SHALL honor `halt`, `skip`, `warn`, and `auto-update`. It MUST recompute recorded content checksums regardless of metadata matches; entries without one remain metadata-only. It SHALL source eligible existing profiles once per canonical path in natural `link_path` order (`sort -Vf`, falling back to `sort -f`). A missing profile MUST NOT be sourced or have its signature replaced with missing-file data.
+`shimmer profile-load` SHALL run read-only and honor `halt`, `skip`, and `warn` (default), degrading retired `auto-update` to `warn` with a stderr notice. It MUST recompute recorded content checksums regardless of metadata matches and emit eligible existing profiles once per canonical path in natural `link_path` order (`sort -Vf`, fallback `sort -f`), omitting missing files.
 
 #### Scenario: Halt mode on mismatch
 - **WHEN** a verified signature differs or the target is missing in `halt` mode
-- **THEN** startup fails with an error before sourcing the affected profile
+- **THEN** `shimmer profile-load` writes an error to stderr, emits a failure return statement on stdout, and exits non-zero before emitting the affected profile
 
 #### Scenario: Skip mode on mismatch
 - **WHEN** a profile has changed or is missing in `skip` mode
-- **THEN** it is skipped, verified scripts load, and a skip notice is emitted
+- **THEN** it is skipped, verified scripts are emitted, and a skip notice is written to stderr
 
 #### Scenario: Warn mode on mismatch
 - **WHEN** an existing profile has changed in `warn` mode
-- **THEN** it loads and a warning summary is emitted after loading
+- **THEN** it is emitted and a warning summary is written to stderr
 
 #### Scenario: Auto-update mode on mismatch
-- **WHEN** an existing profile has changed during an authorized `auto-update` session
-- **THEN** its updated signature is published, it loads, and an update notice is emitted
+- **WHEN** `SHIMMER_INTEGRITY_MODE=auto-update` encounters a mismatch
+- **THEN** `shimmer profile-load` emits a deprecation warning to stderr directing the user to `shimmer cksum`, degrades to `warn`, and does not modify `manifest.tsv`
 
 #### Scenario: Large file metadata-only verification
 - **WHEN** an entry omits the checksum because its size exceeds `--max-cksum`
@@ -80,122 +96,70 @@ The loader SHALL honor `halt`, `skip`, `warn`, and `auto-update`. It MUST recomp
 
 #### Scenario: Natural version-sorted profile script execution
 - **WHEN** multiple profiles are eligible for sourcing
-- **THEN** the loader sources them in the selected `link_path` order
+- **THEN** `shimmer profile-load` emits them in the selected `link_path` order
 
 #### Scenario: Preventing duplicate profile script execution for identical real paths
 - **WHEN** two eligible entries point to the same canonical path
-- **THEN** the loader sources only the first sorted entry
+- **THEN** `shimmer profile-load` emits only the first sorted entry
 
 #### Scenario: Warning about a missing profile
-- **WHEN** a profile is missing in `warn` or authorized `auto-update` mode
-- **THEN** the loader reports the missing profile, continues loading eligible profiles, and retains the missing profile's previous signature
+- **WHEN** a profile is missing in `warn` mode
+- **THEN** `shimmer profile-load` reports the missing profile to stderr and continues emitting eligible profiles
 
 #### Scenario: Equal metadata with changed contents
 - **WHEN** a file with a recorded checksum changes but retains its size and whole-second modification time
 - **THEN** verification detects the content mismatch and applies the configured mode
 
-### Requirement: Anti-Laundering Execution Gating
-
-The loader SHALL permit automatic checksum changes only with an interactive TTY or explicit `SHIMMER_CI=1`. It SHALL require write authorization for the manifest, including the sidecar when upgrading a legacy pair, and successful publication before reporting an update. If authorization, locking, or publication fails, it SHALL warn without changing the prior snapshot.
-
-#### Scenario: Auto-update in interactive session
-- **WHEN** `auto-update` has an interactive TTY and can publish a snapshot
-- **THEN** updated checksums are written atomically
-
-#### Scenario: Auto-update in CI environment
-- **WHEN** `auto-update` is selected without a TTY but `SHIMMER_CI=1` is set
-- **THEN** publication is permitted subject to writer locking and write permissions
-
-#### Scenario: Auto-update in non-interactive background session
-- **WHEN** `auto-update` runs without an interactive TTY or the CI flag
-- **THEN** it degrades to `warn` and does not modify the snapshot
-
-#### Scenario: Auto-update with unwritable checksum sidecar
-- **WHEN** an authorized loader reads a legacy pair whose sidecar is not writable
-- **THEN** it degrades to `warn` and does not migrate or modify the pair
-
-#### Scenario: Auto-update cannot publish
-- **WHEN** authorized `auto-update` cannot lock or write the selected manifest
-- **THEN** it degrades to `warn` and preserves the previous snapshot
-
 ### Requirement: Startup Debug Telemetry and Step Debugging
 
-`load-manifest.sh` SHALL support debug instrumentation via `SHIMMER_DEBUG_MODE`
-for script execution timing (`timed`) and interactive step stepping (`paused`).
-Unrecognized `SHIMMER_DEBUG_MODE` values SHALL be ignored without emitting
-telemetry or pausing.
+`shimmer profile-load` SHALL support debug instrumentation via `SHIMMER_DEBUG_MODE` for script execution timing (`timed`) and interactive step stepping (`paused`) by emitting flat POSIX shell wrappers around each sourced profile, a summary line, and targeted teardown of emitted scratch state. Unrecognized `SHIMMER_DEBUG_MODE` values SHALL be ignored without emitting telemetry or pausing.
 
 #### Scenario: Timed mode telemetry
-- **WHEN** `SHIMMER_DEBUG_MODE=timed` is set prior to sourcing `load-manifest.sh`
-- **THEN** each sourced script outputs a single telemetry line containing its elapsed duration, abbreviated checksum, and relative package path, followed by an overall summary line
+- **WHEN** `SHIMMER_DEBUG_MODE=timed` is set when invoking `shimmer profile-load`
+- **THEN** consuming the emitted stream prints a single telemetry line containing elapsed duration, abbreviated checksum, and relative package path for each sourced script, followed by a summary line reporting checksum, load, and total durations
 
 #### Scenario: Paused mode step pausing
-- **WHEN** `SHIMMER_DEBUG_MODE=paused` is set prior to sourcing `load-manifest.sh`
-- **THEN** each script outputs telemetry and prompts `continue paused? [Y]` on `stderr`, proceeding only on `Y`, `y`, or Enter
+- **WHEN** `SHIMMER_DEBUG_MODE=paused` is set when invoking `shimmer profile-load`
+- **THEN** consuming the emitted stream prints telemetry and prompts `continue paused? [Y]` on stderr before each script, reading from `/dev/tty` when available or standard input otherwise, proceeding only on `Y`, `y`, or Enter and cleaning up emitted scratch state on cancel
 
 #### Scenario: Ignoring unrecognized debug mode values
 - **WHEN** `SHIMMER_DEBUG_MODE` is set to an unsupported value such as `time`, `stutter`, or `verbose`
-- **THEN** `load-manifest.sh` loads verified profile scripts normally without emitting timing telemetry or prompting
+- **THEN** `shimmer profile-load` emits verified profile sourcing statements normally without timing telemetry or prompting
 
-### Requirement: Session Initialization Output Stream
+### Requirement: Profile-Load Output Stream
 
-The loader SHALL emit POSIX shell sourcing statements when executed directly or in eval output mode, and source directly into the calling shell otherwise. Both paths SHALL use the same eligibility and sort rules. The stream MUST preserve paths and hook arguments as literal values and pass configured hook command text unchanged to its existing evaluation step.
+`shimmer profile-load` SHALL emit POSIX sourcing statements on stdout suitable for `. <(/path/to/shimmer profile-load)` and `eval "$(/path/to/shimmer profile-load)"`. Normal output without hooks or debug mode SHALL emit only literal single-quoted sourcing lines without creating caller variables or functions, preserving hook command text verbatim.
 
-#### Scenario: Emitting eval stream for verified profile scripts
-- **WHEN** the loader is executed directly or with `SHIMMER_OUTPUT=eval` and signatures match
-- **THEN** it emits sourcing statements in natural version order on stdout and exits zero
+#### Scenario: Emitting POSIX sourcing statements for verified profile scripts
+- **WHEN** `shimmer profile-load` runs with matching signatures and no hooks or debug mode
+- **THEN** stdout contains only single-quoted `. '<target>'` statements in natural version order and exits zero
 
-#### Scenario: Halting eval stream on integrity failure
-- **WHEN** a mismatch occurs in `halt` mode with eval output enabled
-- **THEN** stderr contains the error, stdout contains a failure return, and the loader exits non-zero
+#### Scenario: Halting stream on integrity failure
+- **WHEN** a mismatch or tamper occurs in `halt` mode
+- **THEN** stderr contains the error, stdout contains `return 1 2>/dev/null || exit 1`, and `shimmer profile-load` exits non-zero
 
-#### Scenario: Skipping mismatched scripts in eval stream
-- **WHEN** a mismatch occurs in `skip` mode with eval output enabled
-- **THEN** the mismatched script is omitted and verified scripts are emitted in order
-
-#### Scenario: Direct sourcing under POSIX sh and dash
-- **WHEN** the loader is sourced under sh or Dash with neither Bash nor Zsh shell markers
-- **THEN** it sources verified profiles directly rather than emitting commands
+#### Scenario: Skipping mismatched scripts in stream
+- **WHEN** a mismatch occurs in `skip` mode
+- **THEN** the mismatched script is omitted, verified scripts are emitted in order, and a skip notice is written to stderr
 
 #### Scenario: Evaluating paths and hook arguments containing quotes
 - **WHEN** eligible profile paths or hook values contain shell quoting characters
-- **THEN** consuming the stream sources the same files and passes the same hook values as direct sourcing
+- **THEN** consuming the emitted stream sources the same files and passes the same literal hook values
 
-### Requirement: Modular Function Architecture and Session Teardown
+#### Scenario: Preserving caller shell environment in normal mode
+- **WHEN** a shell consumes `shimmer profile-load` output with no hooks and no debug mode
+- **THEN** no internal `_shimmer_*` variables or functions are created or left in the calling shell and existing caller variables remain intact
 
-The `load-manifest.sh` script SHALL be structured as modular single-purpose
-functions called by an internal driver. All internal functions, loop indices,
-and scratch variables SHALL be strictly namespaced with the `_shimmer_` prefix.
-Sourcing the loader MUST NOT leak internal state or unset unrelated generic
-variables in the calling shell environment, explicitly cleaning up only
-`_shimmer_*` functions and variables via `unset -f` and `unset` upon completion.
+### Requirement: Profile-Load Startup Hooks
 
-#### Scenario: Script function encapsulation and teardown
-- **WHEN** `load-manifest.sh` is sourced in an interactive or subshell session
-- **THEN** internal `_shimmer_*` functions and temporary variables are unset upon completion, leaving no leaked state in the calling environment
+`shimmer profile-load` SHALL emit isolated subshell wrappers for `SHIMMER_PROFILE_PRE_COMMAND` and `SHIMMER_PROFILE_POST_COMMAND` around each iterated `profile.d` item, exposing runtime context variables without modifying active shell state and unsetting hook scratch variables after use.
 
-#### Scenario: Session teardown on paused mode cancellation
-- **WHEN** `SHIMMER_DEBUG_MODE=paused` is active and the user declines the continuation prompt
-- **THEN** loading halts cleanly and all internal `_shimmer_*` functions and variables are unset without leaking state into the calling shell
-
-#### Scenario: Preserving user environment variables on session teardown
-- **WHEN** a shell session defines generic variables such as `_target`, `_arg`, or `_type` prior to sourcing `load-manifest.sh`
-- **THEN** those user variables remain intact and defined after `load-manifest.sh` finishes execution
-
-#### Scenario: Optimized stat flag detection
-- **WHEN** `load-manifest.sh` is sourced repeatedly in interactive shell startups
-- **THEN** it resolves stat format flags without executing redundant `stat` probe commands on every invocation
-
-### Requirement: Session Startup Profile Hooks
-
-`load-manifest.sh` SHALL evaluate `SHIMMER_PROFILE_POST_COMMAND` and `SHIMMER_PROFILE_PRE_COMMAND` inside isolated subshells for each iterated `profile.d` item. The execution environment MUST expose runtime context variables without modifying active shell state, and emit equivalent subshell wrappers in eval stream mode.
-
-#### Scenario: Sourced mode post-hook subshell execution
-- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` is set and `load-manifest.sh` is sourced
-- **THEN** the command is evaluated within an isolated subshell for each sourced `profile.d` script
+#### Scenario: Pre-hook and post-hook subshell emission
+- **WHEN** `SHIMMER_PROFILE_PRE_COMMAND` or `SHIMMER_PROFILE_POST_COMMAND` is set and `shimmer profile-load` runs
+- **THEN** stdout wraps each sourced profile script with isolated subshell evaluation blocks for the configured hooks
 
 #### Scenario: Context variable availability in hook subshell
-- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` is evaluated
+- **WHEN** `SHIMMER_PROFILE_POST_COMMAND` is evaluated in the emitted stream
 - **THEN** `SHIMMER_HOOK_SCRIPT` contains the link name, `SHIMMER_HOOK_TARGET` contains the script path, `SHIMMER_HOOK_STATUS` contains the script exit code, and `SHIMMER_PRE_PATH` contains the prior `$PATH`
 
 #### Scenario: Semicolon-separated hook command sequence
@@ -204,11 +168,7 @@ variables in the calling shell environment, explicitly cleaning up only
 
 #### Scenario: Active shell state isolation
 - **WHEN** `SHIMMER_PROFILE_POST_COMMAND` defines variables, aliases, or functions in its subshell
-- **THEN** the active shell calling `load-manifest.sh` retains no scratch variables or functions from the hook
-
-#### Scenario: Eval stream mode hook emission
-- **WHEN** `load-manifest.sh` is invoked with `SHIMMER_OUTPUT=eval` or `--eval` and `SHIMMER_PROFILE_POST_COMMAND` is set
-- **THEN** the emitted output stream contains subshell evaluation blocks wrapping `SHIMMER_PROFILE_POST_COMMAND` with all hook context variables
+- **THEN** the calling shell consuming the stream retains no scratch variables or functions from the hook
 
 ### Requirement: Path Delta Observability Utility
 
@@ -246,26 +206,30 @@ Manifest compilation and startup verification SHALL select compatible metadata f
 - **WHEN** no supported `stat` format returns valid metadata during compilation
 - **THEN** metadata fields stay empty rather than including malformed or multiline output
 
-### Requirement: Explicit Manifest Directory Selection
+### Requirement: Manifest Directory Resolution
 
-The writer and startup loader SHALL honor `SHIMMER_MANIFEST_DIR` for `manifest.tsv`, defaulting to the `shimmer` subdirectory of their resolved state directory. The loader SHALL consult `manifest.cksum` in the selected directory only for legacy reads. The target prefix SHALL NOT select a separate default manifest directory. An isolated custom install SHALL use a distinct manifest directory shared by its writer and loader.
+The CLI writer and `shimmer profile-load` SHALL honor `SHIMMER_MANIFEST_DIR` (and `--state-dir` when `SHIMMER_MANIFEST_DIR` is unset) for `manifest.tsv`, defaulting to the `shimmer` subdirectory of the resolved state directory. Target prefixes SHALL NOT select a separate default manifest directory.
 
 #### Scenario: Using a separate manifest for a custom install
-- **WHEN** the CLI writes a custom target with a distinct `SHIMMER_MANIFEST_DIR` and its startup loader uses the same setting
-- **THEN** the loader reads that install's snapshot without replacing the default install's files
+- **WHEN** the CLI writes a custom target with a distinct `SHIMMER_MANIFEST_DIR` and `shimmer profile-load` uses the same setting
+- **THEN** `shimmer profile-load` reads that install's snapshot without affecting the default install's files
 
-#### Scenario: Reading a legacy pair in a separate manifest directory
-- **WHEN** the selected manifest directory holds a legacy TSV and checksum pair
-- **THEN** the loader reads both files from that directory
+#### Scenario: Overriding state directory via CLI flag
+- **WHEN** `shimmer profile-load --state-dir=/tmp/state` (or `shimmer --state-dir=/tmp/state --mode=profile-load`) runs without `SHIMMER_MANIFEST_DIR`
+- **THEN** `shimmer profile-load` reads `/tmp/state/shimmer/manifest.tsv`
 
 ### Requirement: Atomic Manifest Snapshot Publication
 
-CLI compilation and loader auto-update SHALL publish a complete snapshot atomically under a writer lock shared by all writers for the selected manifest. A reader MUST see an entire old or new snapshot, never a partial write. An update MUST NOT overwrite a newer snapshot derived from a different input.
+CLI compilation SHALL publish a complete snapshot atomically under the writer lock for the selected manifest. `shimmer profile-load` SHALL read `manifest.tsv` lock-free from a single snapshot so concurrent shell startups never contend on locks. A reader MUST see an entire old or new snapshot, never a partial write.
 
 #### Scenario: Concurrent startup and manifest compilation
-- **WHEN** startup reads while the CLI publishes a replacement
-- **THEN** startup verifies and loads against one complete snapshot
+- **WHEN** `shimmer profile-load` runs while the CLI publishes a replacement
+- **THEN** `shimmer profile-load` verifies and emits against one complete snapshot without acquiring writer locks
+
+#### Scenario: Concurrent profile-load invocations
+- **WHEN** multiple shells invoke `shimmer profile-load` simultaneously
+- **THEN** all invocations proceed without lock contention
 
 #### Scenario: Interrupted or competing update
-- **WHEN** publication is interrupted before commit or a competing writer publishes a newer input
+- **WHEN** CLI publication is interrupted before commit or a competing writer publishes a newer snapshot
 - **THEN** the last valid snapshot remains readable and an outdated update cannot replace it

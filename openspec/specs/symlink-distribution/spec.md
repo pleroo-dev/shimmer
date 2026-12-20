@@ -28,7 +28,7 @@ All conditional evaluations in the `shimmer` script SHALL use the standard
 
 ### Requirement: Strict POSIX Option Precedence
 
-Leading positional verbs SHALL be parsed as operational modes. Command-line options SHALL support dual flag syntax (`--flag=value`, `--flag value`, `-f value`) and precede category arguments. Positional directory arguments and refactor operands SHALL preserve whitespace. Bare directory paths containing path separators SHALL be rejected with guidance toward `shimmer dir add`. Option parsing SHALL be pre-generated via getoptions.
+Leading positional verbs SHALL be parsed as operational modes. Command-line options SHALL support dual flag syntax (`--flag=value`, `--flag value`, `-f value`) and precede category arguments. Positional directory arguments and refactor operands SHALL preserve whitespace. Bare directory paths used as category operands SHALL be rejected with guidance toward `shimmer dir add`. Option parsing SHALL be pre-generated via getoptions.
 
 #### Scenario: Options preceding category operands
 - **WHEN** `shimmer --mode=remove --target-dir=/tmp/target bin profile.d` is executed
@@ -80,7 +80,7 @@ Leading positional verbs SHALL be parsed as operational modes. Command-line opti
 
 ### Requirement: Operation Modes (Apply, Cksum, Remove, and List)
 
-The script SHALL support `apply` (default) to create and update symlinks, `cksum` to record target signatures and compile session manifest, `remove` (with aliases `rm` and `r`) to prune managed symlinks, and `list` (with aliases `ls` and `l`) to output sorted directory names from which shimmer will process content alongside configured source roots.
+The script SHALL support `apply` (default) to create and update symlinks, `cksum` to compile the session manifest, `remove` (`rm`, `r`) to prune managed symlinks, `list` (`ls`, `l`) to output candidate package directories, and `profile-load` to verify the manifest read-only and emit POSIX profile sourcing statements.
 
 #### Scenario: Default apply mode
 - **WHEN** `shimmer` is executed without `--mode`
@@ -113,6 +113,22 @@ The script SHALL support `apply` (default) to create and update symlinks, `cksum
 #### Scenario: List mode preserves wildcard category operands without glob expansion
 - **WHEN** `shimmer list '*'` runs in a directory containing files
 - **THEN** `*` is treated as a literal category name without expanding filenames from the working directory
+
+#### Scenario: Profile-load mode via verb or flag
+- **WHEN** `shimmer profile-load` or `shimmer --mode=profile-load` is executed
+- **THEN** it runs read-only without acquiring writer locks and emits POSIX sourcing statements for verified profile scripts
+
+### Requirement: Profile-Load Filter Operands
+
+In `profile-load` mode, `shimmer` SHALL accept positional `[FILTER...]` operands verbatim without word-splitting, `$PWD` glob expansion, or bare-directory-path rejection.
+
+#### Scenario: Profile-load filter operands preserved verbatim
+- **WHEN** `shimmer profile-load 00 '*alias*' 'my file*'` runs in a directory containing matching files
+- **THEN** all filter operands are preserved with spaces and literal glob characters intact without expanding against the working directory
+
+#### Scenario: Profile-load accepts path-like filter operands without directory-add rejection
+- **WHEN** `shimmer profile-load foo/bar` is executed
+- **THEN** `foo/bar` is treated as a profile filter operand rather than rejected with `shimmer dir add` guidance
 
 ### Requirement: Process Locking and Concurrency Control
 
@@ -175,9 +191,9 @@ repository source directory, explicitly excluding directories starting with
 - **WHEN** the source directory contains `foo`, `bar`, `.git`, `.gemini`, and `_`
 - **THEN** only `foo` and `bar` are scanned as candidate package directories
 
-### Requirement: Profile.d Namespaced Symlinking
+### Requirement: Profile.d Sequence-Namespaced Symlinking
 
-Profile links SHALL be named `${padded_seq}--${prefix}--${pkg}--${basename}`, with the sequence zero-padded to the widest active sequence (at least two digits) and the prefix explicit or inferred from the source path. Root-level profile links SHALL omit `${pkg}`. The loader SHALL always be named `shimmer--load-manifest.sh`.
+Profile links SHALL be named `${padded_seq}--${prefix}--${pkg}--${basename}`, with the sequence zero-padded to the widest active sequence (at least two digits) and the prefix explicit or inferred from the source path. Root-level profile links SHALL omit `${pkg}`.
 
 #### Scenario: Linking profile script
 - **WHEN** package `foo` under `/work/tools` provides `profile.d/some.lib` and its source has the default sequence and no explicit prefix
@@ -194,10 +210,6 @@ Profile links SHALL be named `${padded_seq}--${prefix}--${pkg}--${basename}`, wi
 #### Scenario: Linking a root-level profile script
 - **WHEN** an overlay with `as=dev` and sequence `50` provides `profile.d/env.sh` directly under its root
 - **THEN** the link is named `profile.d/50--dev--env.sh`
-
-#### Scenario: Keeping the startup loader name stable
-- **WHEN** a configured source provides `profile.d/load-manifest.sh`
-- **THEN** the link is named `profile.d/shimmer--load-manifest.sh` regardless of sequence or prefix
 
 ### Requirement: Binary Linking and Collision Fallback
 
@@ -230,12 +242,9 @@ contributing packages beneath `SOURCE_DIR`, and fallback link names.
 - **WHEN** both `bar` and `zee` contribute a conflicting binary `bar-thang`
 - **THEN** the script outputs a warning message to `stderr` matching the format: `Found multiple bin/bar-thang sources beneath <SOURCE_DIR>(bar zee).` `They have been linked as bar--bar-thang zee--bar-thang.`
 
-### Requirement: Self-Hosting Source Directory Resolution
+### Requirement: Self-Hosting Executable Resolution
 
-When `shimmer` is executed from a `bin` directory (matching `*/bin/shimmer`),
-`SOURCE_DIR` SHALL resolve to one directory level above (`bin/..`) to target
-the repository root, enabling self-packaging and self-linking of both the
-`shimmer` executable and the `load-manifest.sh` profile loader.
+When `shimmer` is executed from a `bin` directory (matching `*/bin/shimmer`), `SOURCE_DIR` SHALL resolve to one directory level above (`bin/..`) to target the repository root, enabling self-packaging and self-linking of the `shimmer` executable.
 
 #### Scenario: Invoking shimmer from a bin directory
 - **WHEN** the script is executed from `<repo>/bin/shimmer` or a symlink resolving to it
@@ -244,10 +253,6 @@ the repository root, enabling self-packaging and self-linking of both the
 #### Scenario: Self-linking shimmer executable
 - **WHEN** `bin/shimmer` is present in a repository containing packages
 - **THEN** a relative symlink named `shimmer` is created under `${TARGET_DIR}/bin/` pointing to the source `bin/shimmer`
-
-#### Scenario: Self-linking shimmer profile loader
-- **WHEN** `profile.d/load-manifest.sh` is present in the repository
-- **THEN** a relative symlink named `shimmer--load-manifest.sh` is created under `${TARGET_DIR}/profile.d/` pointing to the source loader script
 
 ### Requirement: External Target Collision Coexistence
 
@@ -267,11 +272,11 @@ Shimmer MUST preserve external entries, including regular files, directories, an
 
 ### Requirement: Command-Line Help and Usage Information
 
-The `shimmer` script SHALL support `--help` and `-h` options, outputting usage synopsis reflecting modal verbs (`apply`, `cksum`, `remove`, `dir`, `list`), configuration file paths, source attributes, session manifest details, integrity modes, debug profiling options, `--version` / `-V`, and examples to standard output, exiting with status 0.
+The `shimmer` script SHALL support `--help` and `-h`, outputting modal verbs (`apply`, `cksum`, `remove`, `dir`, `list`, `profile-load`), configuration paths, source attributes, manifest details, shell startup syntax, integrity modes (`halt`, `skip`, `warn`), debug profiling options, `--version` / `-V`, and examples to stdout, exiting 0.
 
 #### Scenario: Displaying help with --help
 - **WHEN** `shimmer --help` or `shimmer -h` is executed
-- **THEN** complete usage documentation including modal verbs and directory options is printed to standard output and the process exits with status 0
+- **THEN** complete usage documentation including modal verbs (including `profile-load`) and directory options is printed to standard output and the process exits with status 0
 
 #### Scenario: Displaying help with declarative configuration reference
 - **WHEN** `shimmer --help` or `shimmer -h` is executed
@@ -280,6 +285,10 @@ The `shimmer` script SHALL support `--help` and `-h` options, outputting usage s
 #### Scenario: Displaying version flag in help output
 - **WHEN** `shimmer --help` or `shimmer -h` is executed
 - **THEN** the options listing documents `-V, --version`
+
+#### Scenario: Displaying profile-load usage in help output
+- **WHEN** `shimmer --help` or `shimmer -h` is executed
+- **THEN** help output documents `profile-load [FILTER...]`, `. <(/path/to/shimmer profile-load)`, `eval "$(/path/to/shimmer profile-load)"`, and integrity modes `halt`, `skip`, and `warn` without listing `auto-update` as active
 
 ### Requirement: Multi-Source Package Traversal and Sequencing
 

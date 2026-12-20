@@ -6,6 +6,7 @@ setup() {
   common_setup
   NEXT_VER="${REPO_ROOT}/scripts/next-version.sh"
   SH_BIN="${SHIMMER_TEST_SHELL:-sh}"
+  cd "${TEST_DIR}"
 }
 
 teardown() {
@@ -13,6 +14,7 @@ teardown() {
 }
 
 init_test_repo() {
+  command -v git >/dev/null 2>&1 || skip "git not installed"
   git_dir="${TEST_DIR}/repo"
   mkdir -p "${git_dir}"
   cd "${git_dir}"
@@ -37,6 +39,9 @@ init_test_repo() {
 }
 
 @test "same-month non-breaking release increments counter" {
+  init_test_repo
+  git commit --allow-empty -q -m "fix: keep the current contract"
+
   run --separate-stderr "${SH_BIN}" "${NEXT_VER}" --last-tag v1.202612.0 --date 202612
   [ "$status" -eq 0 ]
   [ "$output" = "v1.202612.1" ]
@@ -81,7 +86,6 @@ init_test_repo() {
 }
 
 @test "bang commit header triggers breaking contract bump" {
-  command -v git >/dev/null 2>&1 || skip "git not installed"
   init_test_repo
   printf 'break\n' >>README.md
   git add README.md
@@ -93,7 +97,6 @@ init_test_repo() {
 }
 
 @test "BREAKING CHANGE and BREAKING-CHANGE footers trigger breaking bump" {
-  command -v git >/dev/null 2>&1 || skip "git not installed"
   init_test_repo
   printf 'footer1\n' >>README.md
   git add README.md
@@ -114,7 +117,6 @@ init_test_repo() {
 }
 
 @test "non-breaking commits preserve contract epoch" {
-  command -v git >/dev/null 2>&1 || skip "git not installed"
   init_test_repo
   printf 'fix\n' >>README.md
   git add README.md
@@ -126,4 +128,19 @@ init_test_repo() {
   run --separate-stderr "${SH_BIN}" "${NEXT_VER}" --date 202612
   [ "$status" -eq 0 ]
   [ "$output" = "v1.202612.1" ]
+}
+
+@test "release info reports the base and ignores changes outside the supplied mainline" {
+  init_test_repo
+  git commit --allow-empty -q -m "fix: mainline change"
+  git branch mainline
+  git commit --allow-empty -q -m "feat!: candidate-only change"
+
+  run --separate-stderr "${SH_BIN}" "${NEXT_VER}" --date 202612 --release-info mainline
+  [ "$status" -eq 0 ]
+  [ "$output" = $'v1.202612.0\nv1.202612.1' ]
+
+  run --separate-stderr "${SH_BIN}" "${NEXT_VER}" --date 202612
+  [ "$status" -eq 0 ]
+  [ "$output" = "v2.202612.0" ]
 }
